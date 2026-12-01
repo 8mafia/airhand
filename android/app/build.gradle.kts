@@ -5,7 +5,7 @@ plugins {
 }
 
 // 产品版本与桌面客户端一致（client/src-tauri/tauri.conf.json）；发布时 CI 按 tag 改写（.github/scripts/set-version.mjs）
-val appVersion = "0.4.1"
+val appVersion = "0.4.2-rc.1"
 
 /**
  * versionCode 由版本号算出：主版本 × 1000000 + 次版本 × 10000 + 修订号 × 100 + 后缀（rc.N → N，正式版 → 99）。
@@ -30,8 +30,8 @@ fun setting(prop: String, env: String): String? =
         ?: System.getenv(env)?.takeIf { it.isNotBlank() }
 
 // 中转服务器地址和证书指纹的默认值编译进程序（和桌面版一样），装好之后可以在"设置"里改
-val defaultServer = setting("airhand.server", "AIRHAND_SERVER") ?: "127.0.0.1:4433"
-val defaultFingerprint = setting("airhand.serverFp", "AIRHAND_SERVER_FP") ?: ""
+val defaultServer = setting("airhand.server", "AIRHAND_SERVER") ?: "81.12.53.6:4433"
+val defaultFingerprint = setting("airhand.serverFp", "AIRHAND_SERVER_FP") ?: "53f3ceffb1e1237c72c48f30e7680ae3995265680b1e193de181fcbe025e0ffa"
 run {
     // 指纹写错了在构建时就报错（规则与 airhand_link::net::parse_fingerprint 相同）
     val hexDigits = "0123456789abcdef"
