@@ -12,8 +12,8 @@ concurrency:
   group: self-hosted-${{ github.ref }}
   cancel-in-progress: false
 env:
-  AIRHAND_SERVER: ${{ vars.AIRHAND_SERVER }}
-  AIRHAND_SERVER_FP: ${{ vars.AIRHAND_SERVER_FP }}
+  AIRHAND_SERVER: ${{ secrets.AIRHAND_SERVER }}
+  AIRHAND_SERVER_FP: ${{ secrets.AIRHAND_SERVER_FP }}
   AIRHAND_UPDATE_REPO: ${{ github.repository }}
   CARGO_TERM_COLOR: always
 defaults:
@@ -42,9 +42,17 @@ jobs:
               raise SystemExit("Set AIRHAND_SERVER to a valid host:port")
           host = m[1]
           if host.startswith("["):
-              ipaddress.IPv6Address(host[1:-1])
-          elif host.lower() in {"localhost", "relay.example.com", "example.com"} or host.endswith(".invalid"):
-              raise SystemExit("Use the actual relay address")
+              addr = ipaddress.IPv6Address(host[1:-1])
+              if addr.is_loopback or addr.is_unspecified or addr.is_multicast:
+                  raise SystemExit("Use a reachable relay address")
+          else:
+              try:
+                  addr = ipaddress.IPv4Address(host)
+                  if addr.is_loopback or addr.is_unspecified or addr.is_multicast:
+                      raise SystemExit("Use a reachable relay address")
+              except ipaddress.AddressValueError:
+                  if re.fullmatch(r"[0-9.]+", host) or len(host) > 253 or not all(re.fullmatch(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?", label) for label in host.rstrip(".").split(".")) or host.lower().rstrip(".") in {"localhost", "relay.example.com", "example.com"} or host.lower().rstrip(".").endswith(".invalid"):
+                      raise SystemExit("Use a valid relay hostname")
           if not re.fullmatch(r"[0-9a-fA-F]{64}", fp) or len(set(fp.lower())) == 1:
               raise SystemExit("Set AIRHAND_SERVER_FP to the verified SHA-256 fingerprint")
           with open(os.environ["GITHUB_OUTPUT"], "a") as out:
