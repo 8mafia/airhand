@@ -63,6 +63,9 @@ impl DesktopGate {
                 id
             }
         };
+        let credential = airhand_link::host::enrollment_credential(&identity);
+        let id = airhand_link::host::enrollment_id(&credential);
+        hub.send_modify(|s| s.host.enrollment_id = Some(id));
         let pairing = Pairing::new(Some(saved.pairing), ConfigStore(hub.clone()));
         let state = pairing.state();
         info!(key = %hex(identity.public()), paired = state.paired.len(), "host identity loaded");
@@ -76,7 +79,15 @@ impl DesktopGate {
 
     /// 本机用户换一个配对码（托盘菜单）：暂停的配对也随之恢复。配对过的控制端不受影响
     pub fn new_pairing_code(&self) {
-        self.pairing.new_code();
+        warn!("pairing code is administrator-managed");
+    }
+
+    pub fn managed_credential(&self) -> airhand_proto::signal::DeviceCredential {
+        airhand_link::host::enrollment_credential(&self.identity)
+    }
+
+    pub fn apply_managed_policy(&self, code: &str, control_changed: bool) -> bool {
+        self.pairing.apply_managed(code, control_changed)
     }
 
     /// 忘掉所有配对过的控制端（托盘菜单）：它们下次要重新输入配对码
@@ -86,7 +97,7 @@ impl DesktopGate {
 
     /// 更换控制码：配对码也换一个，配对过的控制端全部忘掉
     pub fn reset(&self) {
-        self.pairing.reset();
+        warn!("control code is administrator-managed");
     }
 
     /// 会话已经通过认证并开始：只显示加密握手中确认过的名称。服务器的 Incoming 不发布到列表。
@@ -180,6 +191,9 @@ mod tests {
         drop(reserved);
         assert!(hub.borrow().host.pairing_locked);
         gate.new_pairing_code();
+        assert!(hub.borrow().host.pairing_locked);
+        let next = if code == "834205" { "437185" } else { "834205" };
+        assert!(gate.apply_managed_policy(next, false));
         assert!(!hub.borrow().host.pairing_locked);
         assert_ne!(hub.borrow().host.pairing.as_deref(), Some(code.as_str()));
     }
@@ -194,6 +208,10 @@ mod tests {
         assert!(gate.is_known(&key));
         assert_eq!(hub.borrow().host.paired, 1);
         gate.reset();
+        assert!(gate.is_known(&key));
+        let current = hub.borrow().host.pairing.clone().unwrap();
+        let next = if current == "834205" { "437185" } else { "834205" };
+        assert!(gate.apply_managed_policy(next, true));
         assert!(!gate.is_known(&key));
         assert_eq!(hub.borrow().host.paired, 0);
     }

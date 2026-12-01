@@ -369,6 +369,11 @@ fn awdl_items(app: &AppHandle, menu: &Menu<Wry>) -> tauri::Result<()> {
 /// 被控端：服务器状态、控制码、正在控制本机的控制端
 fn host_items(app: &AppHandle, menu: &Menu<Wry>, st: &AppStatus) -> tauri::Result<()> {
     menu.append(&label(app, server_line(&st.host.server))?)?;
+    if let Some(id) = &st.host.enrollment_id {
+        let short = id.get(..16).unwrap_or(id);
+        menu.append(&label(app, tr!("注册 ID：{short}", "Enrollment ID: {short}"))?)?;
+        menu.append(&item(app, "copy_enrollment", tr!("复制完整注册 ID", "Copy full enrollment ID"))?)?;
+    }
     {
         #[cfg(target_os = "macos")]
         permission_items(app, menu)?;
@@ -382,14 +387,7 @@ fn host_items(app: &AppHandle, menu: &Menu<Wry>, st: &AppStatus) -> tauri::Resul
                 "copy_code",
                 tr!("复制控制码", "Copy control code"),
             )?)?;
-            menu.append(&item(
-                app,
-                "new_code",
-                tr!(
-                    "更换控制码（旧码立即失效，配对也全部作废）",
-                    "Change control code (old code stops working, all pairings are revoked)"
-                ),
-            )?)?;
+            menu.append(&label(app, tr!("控制码由管理员管理", "Code managed by administrator"))?)?;
             pairing_items(app, menu, st)?;
         }
         if !st.host.controllers.is_empty() {
@@ -432,12 +430,11 @@ fn pairing_items(app: &AppHandle, menu: &Menu<Wry>, st: &AppStatus) -> tauri::Re
         return Ok(());
     };
     if st.host.pairing_locked {
-        menu.append(&item(
+        menu.append(&label(
             app,
-            "new_pairing",
             tr!(
-                "⚠ 有人多次输错配对码，配对已暂停（点击换一个配对码）",
-                "⚠ Pairing paused after too many wrong codes (click for a new pairing code)"
+                "⚠ 配对已暂停，请联系管理员",
+                "⚠ Pairing paused. Contact your administrator."
             ),
         )?)?;
     } else {
@@ -454,11 +451,7 @@ fn pairing_items(app: &AppHandle, menu: &Menu<Wry>, st: &AppStatus) -> tauri::Re
             "copy_pairing",
             tr!("复制配对码", "Copy pairing code"),
         )?)?;
-        menu.append(&item(
-            app,
-            "new_pairing",
-            tr!("更换配对码", "Change pairing code"),
-        )?)?;
+        menu.append(&label(app, tr!("配对码由管理员管理", "Pairing code managed by administrator"))?)?;
     }
     if st.host.paired > 0 {
         let n = st.host.paired;

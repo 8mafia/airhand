@@ -217,11 +217,15 @@ class SettingsStore(context: Context) {
     private val systemName: String = defaultDeviceName(context)
 
     private fun load(): Settings =
-        JsonFile.read(file)?.let { runCatching { Settings.parse(JSONObject(it)) }.getOrNull() } ?: Settings()
+        (JsonFile.read(file)?.let { runCatching { Settings.parse(JSONObject(it)) }.getOrNull() } ?: Settings())
+            .copy(server = BuildConfig.DEFAULT_SERVER, fingerprint = BuildConfig.DEFAULT_SERVER_FP, trustedServer = "", trustedFp = "")
 
     @Synchronized
     fun update(f: (Settings) -> Settings) {
-        val next = f(_flow.value)
+        val next = f(_flow.value).copy(
+            server = BuildConfig.DEFAULT_SERVER, fingerprint = BuildConfig.DEFAULT_SERVER_FP,
+            trustedServer = "", trustedFp = "",
+        )
         if (next == _flow.value) return
         _flow.value = next
         JsonFile.write(file, next.toJson().toString())

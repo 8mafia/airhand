@@ -60,6 +60,7 @@ const en: Record<MsgKey, Msg> = {
   "menu.config": "Config file",
   "menu.configHint": "Settings and My devices are saved in this file",
   "menu.copy": "Copy",
+  "server.managed": "Managed by administrator",
   "menu.copied": "Copied",
   "menu.shortcuts": "Keyboard shortcuts",
   "menu.shortcutsHint": "Available when you're not controlling a remote computer",

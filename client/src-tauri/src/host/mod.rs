@@ -304,6 +304,16 @@ async fn save_code(code: Option<Reclaim>) {
 }
 
 impl HostEvents for TrayStatus {
+    fn managed_credential(&self) -> Option<airhand_proto::signal::DeviceCredential> {
+        Some(self.gate.managed_credential())
+    }
+
+    async fn apply_managed_policy(&self, pairing: String, control_changed: bool) -> bool {
+        let gate = self.gate.clone();
+        tokio::task::spawn_blocking(move || gate.apply_managed_policy(&pairing, control_changed))
+            .await.unwrap_or(false)
+    }
+
     fn server(&self, state: ServerState) {
         self.hub.send_if_modified(|st| {
             let changed = st.host.server != state;

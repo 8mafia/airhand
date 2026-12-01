@@ -267,6 +267,8 @@ impl Host {
             identity,
             files: Mutex::default(),
         });
+        let credential = airhand_link::host::enrollment_credential(&shared.identity);
+        shared.event(json!({ "type": "managedEnrollment", "id": airhand_link::host::enrollment_id(&credential) }));
         let reclaim = cfg.reclaim.and_then(|s| {
             Some(Reclaim {
                 code: s.code,
@@ -310,9 +312,7 @@ impl Host {
             Op::KickAll => {
                 let _ = self.cmd.send(HostCmd::KickAll);
             }
-            Op::NewCode => {
-                let _ = self.cmd.send(HostCmd::NewCode);
-            }
+            Op::NewCode => anyhow::bail!("control code is administrator-managed"),
             Op::Displays { displays } => {
                 let mut info = sh.info.lock().unwrap();
                 if info.displays != displays {
@@ -366,7 +366,7 @@ impl Host {
                     }
                 }
             }
-            Op::NewPairingCode => sh.pairing.new_code(),
+            Op::NewPairingCode => anyhow::bail!("pairing code is administrator-managed"),
             Op::ForgetPaired => sh.pairing.forget(),
         }
         Ok(())
@@ -383,6 +383,14 @@ impl Drop for Host {
 
 /// 被控端服务发生的事变成给 Kotlin 的事件（控制码由 Kotlin 保存）
 impl HostEvents for Shared {
+    fn managed_credential(&self) -> Option<airhand_proto::signal::DeviceCredential> {
+        Some(airhand_link::host::enrollment_credential(&self.identity))
+    }
+
+    async fn apply_managed_policy(&self, pairing: String, control_changed: bool) -> bool {
+        self.pairing.apply_managed(&pairing, control_changed)
+    }
+
     fn server(&self, state: ServerState) {
         self.event(json!({ "type": "server", "state": state }));
     }
@@ -410,9 +418,7 @@ impl HostEvents for Shared {
 
     fn kicked(&self, cmd: HostCmd) {
         // 更换控制码：配对码也换一个、配对过的全部忘掉（和桌面版一样）；只是断开所有控制端的话，配对过的还能连回来
-        if cmd == HostCmd::NewCode {
-            self.pairing.reset();
-        }
+        let _ = cmd; // managed policy, not a local command, changes the pairing state.
     }
 }
 

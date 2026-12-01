@@ -200,6 +200,7 @@ class HostService : Service() {
                 // 有设备连上来了：提醒手机前的人（配对过的连上来不用谁点允许，所以要让人知道）
                 for (v in viewers) if (v.id !in before) notifyConnected(v)
             }
+            "managedEnrollment" -> HostState.update { it.copy(enrollmentId = e.optString("id")) }
             "pairing" -> e.optJSONObject("state")?.let { app.pairing.save(Pairing.parse(it)) }
             "video" -> {
                 val active = e.optBoolean("active")
@@ -404,10 +405,7 @@ class HostService : Service() {
         }
 
         /** 换一个配对码（在共享时才有配对码可换） */
-        fun newPairingCode() {
-            val h = instance?.handle ?: return
-            if (h != 0L) Native.hostCall(h, JSONObject().put("op", "newPairingCode").toString())
-        }
+        fun newPairingCode() = Unit // Administrator policy is authoritative.
 
         /** 忘掉配对过的控制端。没在共享时返回 false：调用方直接改保存的（[AirhandApp.forgetPaired]） */
         fun forgetPaired(): Boolean {
@@ -417,10 +415,7 @@ class HostService : Service() {
             return true
         }
 
-        fun newCode() {
-            val h = instance?.handle ?: return
-            if (h != 0L) Native.hostCall(h, JSONObject().put("op", "newCode").toString())
-        }
+        fun newCode() = Unit // Administrator policy is authoritative.
 
         fun restartIfRunning(context: Context) {
             instance?.restartNative()

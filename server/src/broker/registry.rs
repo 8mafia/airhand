@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use airhand_link::wire::read_msg;
 use airhand_proto::handshake::MAX_MSG;
 use airhand_proto::signal::{
-    ClientMsg, ConnectError, Peer, Reclaim, ResumeToken, ServerMsg, SessionGrant,
+    ClientMsg, ConnectError, ManagedPairing, Peer, Reclaim, ResumeToken, ServerMsg, SessionGrant,
 };
 use airhand_proto::{CODE_MAX, CODE_MIN, MAX_SIGNAL_MSG};
 use anyhow::{Result, bail};
@@ -166,6 +166,11 @@ pub(super) struct HostConn<'a> {
     pub(super) tx: &'a SignalTx,
 }
 
+struct ManagedMonitor(tokio::task::JoinHandle<()>);
+impl Drop for ManagedMonitor {
+    fn drop(&mut self) { self.0.abort(); }
+}
+
 impl Broker {
     pub(super) async fn host_loop(
         self: &Arc<Self>,
@@ -176,8 +181,84 @@ impl Broker {
     ) -> Result<()> {
         let peer = host.peer;
         let conn_id = host.conn_id;
+        let mut managed_connection = false;
+        let mut _managed_monitor: Option<ManagedMonitor> = None;
         while let Some(msg) = read_msg::<_, ClientMsg>(&mut recv, MAX_SIGNAL_MSG, buf).await? {
             match (msg, *code) {
+                (ClientMsg::ManagedRegister { credential, reclaim, rekey }, None) => {
+                    let Some(manager) = self.managed.as_ref() else {
+                        host.conn.close(VarInt::from_u32(close::REGISTER_REFUSED), b"this relay is not configured for managed devices");
+                        return Ok(());
+                    };
+                    let source = registration_key(peer.ip());
+                    let allow_new = self.new_codes.count(source) < self.cfg.new_codes_per_ip;
+                    let observed = match manager.observe(
+                        credential, host.name.to_owned(), host.os.to_owned(),
+                        peer.ip().to_string(), allow_new,
+                    ).await {
+                        Ok(o) => o,
+                        Err(_) => {
+                            host.conn.close(VarInt::from_u32(close::REGISTER_REFUSED), b"device enrollment unavailable or rate limited");
+                            return Ok(());
+                        }
+                    };
+                    if observed.created {
+                        self.new_codes.hit(source);
+                        info!(device_id = %observed.device_id, "new device awaiting administrator approval");
+                    }
+                    let Some(policy) = observed.policy else {
+                        let reason = format!("awaiting administrator approval or disabled; enrollment ID {}", observed.device_id);
+                        host.conn.close(VarInt::from_u32(close::REGISTER_REFUSED), reason.as_bytes());
+                        return Ok(());
+                    };
+                    let (got, barrier) = self.register_managed(host, policy.code, reclaim, rekey);
+                    *code = Some(got);
+                    // Unlike legacy registration, a managed assignment must be
+                    // durable and acknowledged by the host before it is reachable.
+                    if !barrier.wait(Duration::from_secs(8)).await {
+                        host.conn.close(VarInt::from_u32(close::REGISTER_REFUSED), b"managed registration not persisted");
+                        return Ok(());
+                    }
+                    if host.tx.send(ServerMsg::ManagedPolicy {
+                        control_code: got,
+                        pairing: ManagedPairing { code: policy.pairing },
+                        revision: policy.revision,
+                    }).is_err() {
+                        return Ok(());
+                    }
+                    let ack = tokio::time::timeout(
+                        Duration::from_secs(8),
+                        read_msg::<_, ClientMsg>(&mut recv, MAX_SIGNAL_MSG, buf),
+                    ).await;
+                    if !matches!(ack, Ok(Ok(Some(ClientMsg::PolicyApplied { revision }))) if revision == policy.revision) {
+                        host.conn.close(VarInt::from_u32(close::REGISTER_REFUSED), b"managed policy was not acknowledged");
+                        return Ok(());
+                    }
+                    if !manager.heartbeat(observed.device_id.clone(), policy.revision).await.unwrap_or(false) {
+                        host.conn.close(VarInt::from_u32(close::REGISTER_REFUSED), b"managed policy changed before registration");
+                        return Ok(());
+                    }
+                    managed_connection = true;
+                    self.announce(conn_id, got);
+                    let manager = manager.clone();
+                    let conn = host.conn.clone();
+                    let id = observed.device_id;
+                    let revision = policy.revision;
+                    info!(device_id = %id, code = got, revision, "managed device registered");
+                    _managed_monitor = Some(ManagedMonitor(tokio::spawn(async move {
+                        loop {
+                            tokio::select! {
+                                _ = conn.closed() => break,
+                                _ = tokio::time::sleep(Duration::from_secs(3)) => {
+                                    if !manager.heartbeat(id.clone(), revision).await.unwrap_or(false) {
+                                        conn.close(VarInt::from_u32(close::REGISTER_REFUSED), b"managed policy changed or revoked");
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+                    })));
+                }
                 (
                     ClientMsg::Register {
                         reclaim,
@@ -186,6 +267,10 @@ impl Broker {
                     },
                     None,
                 ) => {
+                    if self.managed.is_some() {
+                        host.conn.close(VarInt::from_u32(close::REGISTER_REFUSED), b"managed enrollment required; legacy host registration is disabled");
+                        return Ok(());
+                    }
                     let (got, barrier) = match self.register(host, reclaim, keep, rekey) {
                         Ok(r) => r,
                         Err(refused) => {
@@ -213,6 +298,11 @@ impl Broker {
                     info!(%peer, conn_id, code = got, ?previous, fixed = keep, rekey, "host registered: {how}");
                 }
                 (ClientMsg::Release, Some(c)) => {
+                    if managed_connection {
+                        // A client cannot release or regenerate an administrator-owned code.
+                        host.conn.close(VarInt::from_u32(close::REGISTER_REFUSED), b"only the administrator may change the control code");
+                        return Ok(());
+                    }
                     if let Some(barrier) = self.release(conn_id, c) {
                         // 落盘之后再接着读：被控端等到连接断开才算放弃完了（见 airhand_link::host），
                         // 之后服务器崩溃了，旧密钥也取不回这个控制码
@@ -237,7 +327,7 @@ impl Broker {
                     let _ = host.tx.send(ServerMsg::Rekeyed { secret });
                     info!(%peer, conn_id, code = c, "host disconnected all its controllers: gave it a new secret, earlier reconnect tokens no longer work");
                 }
-                (other, _) => warn!(%peer, "invalid message from host: {other:?}"),
+                (_, _) => warn!(%peer, "invalid message from host"),
             }
         }
         Ok(())
@@ -353,6 +443,55 @@ impl Broker {
             },
         );
         Ok((code, barrier))
+    }
+
+    /// Only called after stable device authentication and a unique administrator
+    /// assignment. Never falls back to a random control code.
+    fn register_managed(
+        &self, host: &HostConn<'_>, code: u32, reclaim: Option<Reclaim>, rekey: bool,
+    ) -> (u32, Barrier) {
+        let mut hosts = self.hosts.lock();
+        let mut reserved = self.reserved.lock();
+        let mut bindings = self.bindings.lock();
+        let secrets = if let Some(r) = reclaim.filter(|r| r.code == code) {
+            let owner = if let Some(old) = hosts.get(&code) {
+                if old.released { Owner::Other } else { old.secrets.owner(&r.secret) }
+            } else if let Some(res) = reserved.get(&code).filter(|r| r.until > Instant::now()) {
+                res.secrets.owner(&r.secret)
+            } else {
+                bindings.check(code, &r.secret)
+            };
+            match owner {
+                Owner::Current if !rekey => Secrets::new(r.secret),
+                Owner::Current | Owner::Previous => Secrets {
+                    cur: self.issue_secret(code), prev: Some(r.secret),
+                },
+                _ => Secrets::new(self.issue_secret(code)),
+            }
+        } else {
+            Secrets::new(self.issue_secret(code))
+        };
+        // Codes in the management DB are never reassigned to another identity.
+        // The separate managed binding DB cannot be claimed by legacy clients.
+        if let Some(old) = hosts.remove(&code) {
+            old.conn.close(VarInt::from_u32(close::REPLACED), b"managed device reconnected");
+        }
+        reserved.remove(&code);
+        bindings.bind(code, &secrets.cur, secrets.prev.as_ref());
+        let barrier = bindings.barrier();
+        drop(bindings);
+        hosts.insert(code, HostEntry {
+            conn_id: host.conn_id,
+            ready: false,
+            secrets,
+            released: false,
+            name: host.name.to_string(),
+            os: host.os.to_string(),
+            tx: host.tx.clone(),
+            conn: host.conn.clone(),
+            sessions: Arc::new(AtomicUsize::new(0)),
+        });
+        (code, barrier)
     }
 
     fn announce(&self, conn_id: u64, code: u32) {

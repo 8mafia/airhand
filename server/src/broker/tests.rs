@@ -2426,3 +2426,102 @@ async fn video_takes_the_direct_path_and_falls_back_to_the_relay() {
     assert!(frames > 100, "{frames}");
     drop(svc);
 }
+
+
+/// Managed host registration over real QUIC: approval, ACK, immutable code,
+/// independent identity, offline reassignment and policy revocation.
+#[tokio::test]
+async fn managed_relay_enforces_administrator_assignment_over_quic() {
+    use airhand_proto::signal::DeviceCredential;
+    use sha2::{Digest, Sha256};
+
+    async fn refused(cfg: &LinkConfig, msg: &ClientMsg) {
+        if let Ok(mut sig) = connect_signal(cfg, Role::Host, Some(msg)).await {
+            let mut buf = Vec::new();
+            let reply = timeout(Duration::from_secs(8),
+                read_msg::<_, ServerMsg>(&mut sig.recv, MAX_SIGNAL_MSG, &mut buf)).await.unwrap();
+            assert!(matches!(reply, Ok(None) | Err(_)), "unapproved registration returned a message");
+        }
+    }
+
+    async fn approve_policy(
+        cfg: &LinkConfig, cred: &DeviceCredential, reclaim: Option<Reclaim>,
+        expected_code: u32, expected_pairing: &str, expected_revision: u64,
+    ) -> Signal {
+        let reg = ClientMsg::ManagedRegister {
+            credential: cred.clone(), reclaim, rekey: false,
+        };
+        let mut sig = connect_signal(cfg, Role::Host, Some(&reg)).await.unwrap();
+        match next(&mut sig).await {
+            ServerMsg::ManagedPolicy { control_code, pairing, revision } => {
+                assert_eq!(control_code, expected_code);
+                assert!(pairing.code == expected_pairing, "pairing policy differs");
+                assert_eq!(revision, expected_revision);
+            }
+            _ => panic!("expected managed policy before registration"),
+        }
+        sig
+    }
+
+    async fn acknowledge(sig: &mut Signal, revision: u64, expected_code: u32) -> Reclaim {
+        write_msg(&mut sig.send, &ClientMsg::PolicyApplied { revision }).await.unwrap();
+        match next(sig).await {
+            ServerMsg::Registered { code, secret } => {
+                assert_eq!(code, expected_code);
+                Reclaim { code, secret }
+            }
+            _ => panic!("expected acknowledged registration"),
+        }
+    }
+
+    let dir = std::env::temp_dir().join(format!("airhand-managed-quic-{:016x}", rand::random::<u64>()));
+    let db_path = dir.join("devices.db");
+    let manager = crate::managed::Managed::open(db_path.clone()).unwrap();
+    let (endpoint, cert) = test_endpoint();
+    let pin: String = Sha256::digest(cert.as_ref()).iter().map(|b| format!("{b:02x}")).collect();
+    let cfg = LinkConfig::new(endpoint.local_addr().unwrap().to_string(), &pin, "same-name", "test").unwrap();
+    let broker = Broker::new_managed(test_config(None), Some(manager)).unwrap();
+    let b = broker.clone();
+    let server = tokio::spawn(async move {
+        while let Some(incoming) = endpoint.accept().await {
+            tokio::spawn(b.clone().handle_incoming(incoming));
+        }
+    });
+    let credential = DeviceCredential { bytes: [31;32] };
+    let other = DeviceCredential { bytes: [32;32] };
+    let id = crate::managed::device_id(&credential);
+    refused(&cfg, &ClientMsg::Register { reclaim: None, keep: true, rekey: false }).await;
+    refused(&cfg, &ClientMsg::ManagedRegister { credential: credential.clone(), reclaim: None, rekey: false }).await;
+
+    let db = rusqlite::Connection::open(&db_path).unwrap();
+    db.busy_timeout(Duration::from_secs(5)).unwrap();
+    assert_eq!(db.execute("UPDATE devices SET enabled=1,control_code=100001,pairing_code='834205',revision=1 WHERE id=?1", [&id]).unwrap(), 1);
+    let mut host = approve_policy(&cfg, &credential, None, 100001, "834205", 1).await;
+    let mut controller = connect_signal(&cfg, Role::Controller, None).await.unwrap();
+    assert!(matches!(ask(&mut controller, 1, 100001, None).await, Err(ConnectError::NotFound)));
+    let saved = acknowledge(&mut host, 1, 100001).await;
+
+    // A different device, even presenting the old reclaim credential and the
+    // same reported name, cannot use this device's admin-assigned code.
+    refused(&cfg, &ClientMsg::ManagedRegister { credential: other, reclaim: Some(saved), rekey: false }).await;
+
+    // Legacy random regeneration is rejected on a managed connection.
+    write_msg(&mut host.send, &ClientMsg::Release).await.unwrap();
+    timeout(Duration::from_secs(8), host.conn.closed()).await.unwrap();
+    drop(host);
+    let mut host = approve_policy(&cfg, &credential, Some(saved), 100001, "834205", 1).await;
+    let saved = acknowledge(&mut host, 1, 100001).await;
+    assert_eq!(db.execute("UPDATE devices SET control_code=100002,pairing_code='437185',revision=2,applied_revision=-1,last_online=NULL WHERE id=?1", [&id]).unwrap(), 1);
+    timeout(Duration::from_secs(9), host.conn.closed()).await.unwrap();
+    drop(host);
+    let mut host = approve_policy(&cfg, &credential, Some(saved), 100002, "437185", 2).await;
+    let saved = acknowledge(&mut host, 2, 100002).await;
+    assert!(matches!(ask(&mut controller, 2, 100001, None).await, Err(ConnectError::NotFound)));
+
+    assert_eq!(db.execute("UPDATE devices SET enabled=0,revision=3,applied_revision=-1,last_online=NULL WHERE id=?1", [&id]).unwrap(), 1);
+    timeout(Duration::from_secs(9), host.conn.closed()).await.unwrap();
+    refused(&cfg, &ClientMsg::ManagedRegister { credential, reclaim: Some(saved), rekey: false }).await;
+    drop(db);
+    server.abort();
+    let _ = std::fs::remove_dir_all(dir);
+}

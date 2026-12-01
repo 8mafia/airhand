@@ -527,6 +527,11 @@ pub(crate) fn on_menu(app: &AppHandle, id: &str) {
         }
         #[cfg(target_os = "macos")]
         "perm_input" => host::macos::open_privacy_settings(host::macos::PrivacyPane::Accessibility),
+        "copy_enrollment" => {
+            if let Some(id) = app.state::<AppState>().hub.borrow().host.enrollment_id.clone() {
+                if let Err(e) = clipboard::set_text(&id) { warn!("copying failed: {e}"); }
+            }
+        }
         "copy_code" => {
             if let Some(code) = app.state::<AppState>().hub.borrow().host.code {
                 match clipboard::set_text(&format!("{code:06}")) {
@@ -654,6 +659,9 @@ async fn set_server_config(
     server: String,
     fingerprint: String,
 ) -> Result<config::ServerConfig, Problem> {
+    if !cfg!(test) {
+        return Err(Problem::failed("relay settings are administrator-managed"));
+    }
     let choice = config::ServerChoice::new(&server, &fingerprint)
         .map_err(|e| Problem::failed(format!("{e:#}")))?;
     // Windows 安装版：配置文件由服务里的被控端维护（托盘没有写权限），经命名管道交给它写、换服务器。
