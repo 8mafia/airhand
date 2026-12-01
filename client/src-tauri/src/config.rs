@@ -46,7 +46,7 @@ use crate::i18n::Lang;
 /// 编译进程序的中转服务器地址 `host:port`（UDP），`config.toml` 里没有设置时使用。
 pub const DEFAULT_SERVER: &str = match option_env!("AIRHAND_SERVER") {
     Some(v) => v,
-    None => "127.0.0.1:4433",
+    None => "81.12.53.6:4433",
 };
 
 /// 编译进程序的服务器证书 SHA-256 指纹（64 位十六进制，允许用 `:` 或空白分隔），`config.toml` 里没有设置时使用。
@@ -55,7 +55,7 @@ pub const DEFAULT_SERVER: &str = match option_env!("AIRHAND_SERVER") {
 /// * 为空：第一次连上服务器时记下它的指纹（`[server_trust]`），之后只认它。
 pub const DEFAULT_SERVER_FP: &str = match option_env!("AIRHAND_SERVER_FP") {
     Some(v) => v,
-    None => "",
+    None => "53f3ceffb1e1237c72c48f30e7680ae3995265680b1e193de181fcbe025e0ffa",
 };
 
 // 指纹写错了在编译时就报错，而不是等到运行时连不上服务器（规则与 airhand_link::net::parse_fingerprint 相同）
