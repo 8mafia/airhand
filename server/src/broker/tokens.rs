@@ -83,6 +83,15 @@ fn secret_mac(key: &[u8; 32], code: u32, nonce: &[u8]) -> [u8; 8] {
     mac[..8].try_into().unwrap()
 }
 
+/// Issue a code-bound credential, including for local administrator reservations.
+pub(crate) fn issue_code_secret(key: &[u8; 32], code: u32) -> [u8; 16] {
+    let nonce: [u8; 8] = rand::random();
+    let mut secret = [0u8; 16];
+    secret[..8].copy_from_slice(&nonce);
+    secret[8..].copy_from_slice(&secret_mac(key, code, &nonce));
+    secret
+}
+
 impl Broker {
     /// 控制码 `code`、密钥 `secret` 对应的重连凭证：
     ///
@@ -105,11 +114,7 @@ impl Broker {
 
     /// 为控制码 `code` 签发一个新的密钥（见 [`secret_mac`]）
     pub(super) fn issue_secret(&self, code: u32) -> [u8; 16] {
-        let nonce: [u8; 8] = rand::random();
-        let mut s = [0u8; 16];
-        s[..8].copy_from_slice(&nonce);
-        s[8..].copy_from_slice(&secret_mac(&self.key, code, &nonce));
-        s
+        issue_code_secret(&self.key, code)
     }
 
     /// `secret` 是不是本服务器为 `code` 签发的（服务器重启之后也认得）

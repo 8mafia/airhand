@@ -75,6 +75,7 @@ pub struct AgentStatus {
 pub enum ToAgent {
     KickAll,
     NewCode,
+    UseCode { enrollment: airhand_link::host::Enrollment },
     SetAutostart {
         on: bool,
     },
@@ -265,6 +266,9 @@ async fn handle(msg: ToAgent, agent: &Agent, hub: &StatusHub) {
         }
         ToAgent::NewCode => {
             let _ = cmds.send(HostCmd::NewCode);
+        }
+        ToAgent::UseCode { enrollment } => {
+            let _ = cmds.send(HostCmd::UseCode(enrollment));
         }
         ToAgent::NewPairingCode => {
             let gate = agent.gate.clone();

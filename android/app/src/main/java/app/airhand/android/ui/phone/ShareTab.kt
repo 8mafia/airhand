@@ -111,6 +111,9 @@ fun ShareTab(modifier: Modifier, snackbar: SnackbarHostState) {
     var confirmNewCode by remember { mutableStateOf(false) }
     var confirmKick by remember { mutableStateOf(false) }
     var confirmForget by remember { mutableStateOf(false) }
+    var customControl by remember { mutableStateOf(false) }
+    var enrollmentToken by remember { mutableStateOf("") }
+    var enrollmentError by remember { mutableStateOf(false) }
     var customPairing by remember { mutableStateOf(false) }
     var selectedPairing by remember { mutableStateOf("") }
     var pairingError by remember { mutableStateOf(false) }
@@ -286,6 +289,12 @@ fun ShareTab(modifier: Modifier, snackbar: SnackbarHostState) {
             }
         }
 
+        if (st.running && st.server == ServerState.Connected) {
+            OutlinedButton(
+                onClick = { enrollmentToken = ""; enrollmentError = false; customControl = true },
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+            ) { Text(stringResource(R.string.hermes_control_title)) }
+        }
         SectionTitle(stringResource(R.string.permissions))
         Card(
             Modifier
@@ -372,6 +381,37 @@ fun ShareTab(modifier: Modifier, snackbar: SnackbarHostState) {
                 confirmKick = false
                 HostService.kickAll()
             },
+        )
+    }
+    if (customControl) {
+        val valid = Regex("[1-9][0-9]{5}:[a-fA-F0-9]{32}").matches(enrollmentToken) &&
+            enrollmentToken.substringBefore(':') != st.code
+        AlertDialog(
+            onDismissRequest = { customControl = false; enrollmentToken = "" },
+            title = { Text(stringResource(R.string.hermes_control_title)) },
+            text = {
+                Column {
+                    Text(stringResource(R.string.hermes_control_hint))
+                    OutlinedTextField(
+                        value = enrollmentToken,
+                        onValueChange = { enrollmentToken = it.trim().take(39); enrollmentError = false },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        isError = enrollmentError,
+                    )
+                    if (enrollmentError) Text(stringResource(R.string.hermes_control_error))
+                }
+            },
+            confirmButton = {
+                TextButton(enabled = valid && st.server == ServerState.Connected, onClick = {
+                    if (HostService.useReservedCode(enrollmentToken)) {
+                        customControl = false
+                        enrollmentToken = ""
+                        scope.launch { snackbar.showSnackbar(ctx.getString(R.string.hermes_control_check)) }
+                    } else enrollmentError = true
+                }) { Text(stringResource(R.string.save)) }
+            },
+            dismissButton = { TextButton(onClick = { customControl = false; enrollmentToken = "" }) { Text(stringResource(R.string.cancel)) } },
         )
     }
     if (customPairing) {

@@ -71,6 +71,10 @@
     <string name="share_pairing_desc">第一次连接本机的设备还要输入这个配对码，配对之后只用控制码就能连</string>
     <string name="share_pairing_locked">有人多次输错配对码，配对已暂停。换一个配对码就恢复</string>
     <string name="share_pairing_new">换一个配对码</string>
+    <string name="hermes_control_title">预留控制码</string>
+    <string name="hermes_control_hint">输入中转服务器管理员提供的私密凭证。此操作会断开控制端、作废旧码并重置配对。凭证无效时可能分配随机控制码。</string>
+    <string name="hermes_control_error">无法请求预留控制码。</string>
+    <string name="hermes_control_check">请求已发送，请在重新连接后确认实际控制码。</string>
     <string name="hermes_pairing_title">自定义配对码</string>
     <string name="hermes_pairing_hint">请选择一个不易猜测的新六位数字。已配对的设备不受影响。</string>
     <string name="hermes_pairing_error">无法更改配对码。</string>

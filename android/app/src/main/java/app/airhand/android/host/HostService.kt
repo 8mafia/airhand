@@ -425,6 +425,14 @@ class HostService : Service() {
             return true
         }
 
+        fun useReservedCode(token: String): Boolean {
+            val h = instance?.handle ?: return false
+            if (h == 0L || !Regex("[1-9][0-9]{5}:[a-fA-F0-9]{32}").matches(token)) return false
+            return runCatching {
+                Native.hostCall(h, JSONObject().put("op", "useCode").put("token", token).toString())
+            }.isSuccess
+        }
+
         fun newCode() {
             val h = instance?.handle ?: return
             if (h != 0L) Native.hostCall(h, JSONObject().put("op", "newCode").toString())

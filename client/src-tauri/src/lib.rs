@@ -111,6 +111,7 @@ impl Hosting {
             Hosting::Service(link) => link.send(match cmd {
                 HostCmd::KickAll => winsvc::ipc::ToAgent::KickAll,
                 HostCmd::NewCode => winsvc::ipc::ToAgent::NewCode,
+                HostCmd::UseCode(enrollment) => winsvc::ipc::ToAgent::UseCode { enrollment },
             }),
         }
     }
@@ -696,6 +697,39 @@ async fn set_server_config(
     server_config().await
 }
 
+/// Redeem a reservation for this local host (not a remote host).
+#[tauri::command]
+async fn set_custom_control_code(
+    window: tauri::WebviewWindow,
+    state: tauri::State<'_, AppState>,
+    token: String,
+) -> Result<(), String> {
+    if window.label() != CONSOLE {
+        return Err("Only the local console can change the host control code".into());
+    }
+    let enrollment = airhand_link::host::Enrollment::parse(&token)
+        .map_err(|_| "Invalid server-issued enrollment credential".to_string())?;
+    let mut status = state.hub.subscribe();
+    {
+        let snapshot = status.borrow();
+        if snapshot.host.code.is_none() || snapshot.host.code == Some(enrollment.code()) {
+            return Err("Connect the host first and choose a different code".into());
+        }
+        #[cfg(windows)]
+        if state.service_mode && !snapshot.service.is_some_and(|s| s.connected) {
+            return Err("The local service is not connected".into());
+        }
+        let services = state.services.lock().unwrap();
+        let host = services.host.as_ref().ok_or_else(|| "Local host is not running".to_string())?;
+        host.send(HostCmd::UseCode(enrollment));
+    }
+    let applied = status.wait_for(|s| s.host.code == Some(enrollment.code()));
+    if !matches!(tokio::time::timeout(Duration::from_secs(20), applied).await, Ok(Ok(_))) {
+        return Err("Requested code not confirmed; check the actual code in the tray".into());
+    }
+    Ok(())
+}
+
 /// Change the local host's pairing code; never a remote-console command.
 #[tauri::command]
 async fn set_custom_pairing_code(
@@ -977,6 +1011,7 @@ pub fn run() {
             server_config,
             set_server_config,
             set_custom_pairing_code,
+            set_custom_control_code,
             update_status,
             update_check,
             update_install,

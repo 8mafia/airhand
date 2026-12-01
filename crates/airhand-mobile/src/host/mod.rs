@@ -89,6 +89,7 @@ pub enum Op {
     KickAll,
     /// 断开所有控制端并更换控制码
     NewCode,
+    UseCode { token: String },
     /// 屏幕尺寸变了（旋转）
     Displays { displays: Vec<DisplayInfo> },
     /// 编码器（重新）创建了
@@ -314,6 +315,11 @@ impl Host {
             Op::NewCode => {
                 let _ = self.cmd.send(HostCmd::NewCode);
             }
+            Op::UseCode { token } => {
+                let enrollment = airhand_link::host::Enrollment::parse(&token)?;
+                self.cmd.send(HostCmd::UseCode(enrollment))
+                    .map_err(|_| anyhow::anyhow!("local host is not running"))?;
+            }
             Op::Displays { displays } => {
                 let mut info = sh.info.lock().unwrap();
                 if info.displays != displays {
@@ -414,7 +420,7 @@ impl HostEvents for Shared {
 
     fn kicked(&self, cmd: HostCmd) {
         // 更换控制码：配对码也换一个、配对过的全部忘掉（和桌面版一样）；只是断开所有控制端的话，配对过的还能连回来
-        if cmd == HostCmd::NewCode {
+        if cmd.changes_code() {
             self.pairing.reset();
         }
     }

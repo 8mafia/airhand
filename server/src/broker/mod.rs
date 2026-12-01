@@ -77,6 +77,7 @@ mod relay;
 #[cfg(test)]
 mod tests;
 mod tokens;
+pub(crate) use tokens::issue_code_secret;
 
 use limits::{Limiter, limiter_key};
 use lock::{Rank, Ranked};

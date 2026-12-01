@@ -59,6 +59,41 @@ pub use session::{
 };
 pub use streams::{Admitted, ControllerReceiver, HostStreams, Writer};
 
+/// Administrator-issued reservation credential. Never expose its secret in logs.
+#[derive(Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(transparent)]
+pub struct Enrollment(Reclaim);
+
+impl std::fmt::Debug for Enrollment {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Enrollment").field("code", &self.0.code).finish_non_exhaustive()
+    }
+}
+
+impl Enrollment {
+    pub fn parse(input: &str) -> Result<Self> {
+        let (code, secret) = input.trim().split_once(':')
+            .ok_or_else(|| anyhow!("expected a server-issued enrollment credential"))?;
+        if code.len() != 6 || !code.bytes().all(|b| b.is_ascii_digit())
+            || secret.len() != 32 || !secret.bytes().all(|b| b.is_ascii_hexdigit()) {
+            bail!("invalid enrollment credential format");
+        }
+        let code: u32 = code.parse()?;
+        if !(airhand_proto::CODE_MIN..=airhand_proto::CODE_MAX).contains(&code) {
+            bail!("invalid control code");
+        }
+        let mut bytes = [0u8; 16];
+        for (i, byte) in bytes.iter_mut().enumerate() {
+            *byte = u8::from_str_radix(&secret[i * 2..i * 2 + 2], 16)?;
+        }
+        Ok(Self(Reclaim { code, secret: bytes }))
+    }
+
+    pub fn code(self) -> u32 {
+        self.0.code
+    }
+}
+
 /// 本机用户的命令（托盘菜单、Android 的界面）
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HostCmd {
@@ -66,14 +101,17 @@ pub enum HostCmd {
     KickAll,
     /// 断开所有控制端并更换控制码（旧控制码立即失效）
     NewCode,
+    UseCode(Enrollment),
 }
 
 impl HostCmd {
+    pub fn changes_code(self) -> bool { !matches!(self, Self::KickAll) }
+
     /// 告诉被断开的控制端的原因
     pub fn reason(self) -> ByeReason {
         match self {
             HostCmd::KickAll => ByeReason::Kicked,
-            HostCmd::NewCode => ByeReason::CodeChanged,
+            HostCmd::NewCode | HostCmd::UseCode(_) => ByeReason::CodeChanged,
         }
     }
 }
@@ -286,6 +324,11 @@ where
                 }
             }
             Some(cmd) = cmds.recv() => {
+                if let HostCmd::UseCode(enrollment) = cmd {
+                    if enrollment.code() == code || !(airhand_proto::CODE_MIN..=airhand_proto::CODE_MAX).contains(&enrollment.code()) {
+                        continue;
+                    }
+                }
                 info!(?cmd, "command from the local user");
                 if cmd == HostCmd::KickAll {
                     // 先让服务器换密钥（之前发出的重连凭证随之作废），再让会话发 Bye：
@@ -301,7 +344,7 @@ where
                 }
                 events.kicked(cmd);
                 kick_tx.send_replace(cmd.reason());
-                if cmd == HostCmd::NewCode {
+                if cmd.changes_code() {
                     // 给会话一点时间把 Bye 发出去，然后放弃旧控制码重新注册
                     let _ = tokio::time::timeout(Duration::from_millis(800), async {
                         while sessions.join_next().await.is_some() {}
@@ -316,7 +359,15 @@ where
                         anyhow::Ok(())
                     };
                     let _ = tokio::time::timeout(Duration::from_secs(2), release).await;
-                    *reclaim = None;
+                    let enrollment = match cmd {
+                        HostCmd::UseCode(e) => Some(e.0),
+                        _ => None,
+                    };
+                    *reclaim = enrollment;
+                    // Rotate a successfully redeemed credential; upstream registration
+                    // persists the resulting code+secret. Invalid credentials still fall
+                    // back to a random code, never to an unauthenticated claim.
+                    id.rekey = enrollment.is_some();
                     events.released().await;
                     sig.conn.close(quinn::VarInt::from_u32(0), b"new code");
                     return Ok(());
@@ -324,5 +375,21 @@ where
             }
             reason = sig.conn.closed() => bail!(reason),
         }
+    }
+}
+
+#[cfg(test)]
+mod enrollment_tests {
+    use super::*;
+    #[test]
+    fn validates_and_redacts_enrollment() {
+        assert!(Enrollment::parse("123456").is_err());
+        assert!(Enrollment::parse("000000:00112233445566778899aabbccddeeff").is_err());
+        assert!(Enrollment::parse("123456:00112233445566778899aabbccddeefx").is_err());
+        let e = Enrollment::parse("123456:00112233445566778899aabbccddeeff").unwrap();
+        assert_eq!(e.code(), 123456);
+        assert_eq!(e.0.secret[15], 255);
+        assert!(!format!("{e:?}").contains("secret"));
+        assert!(HostCmd::UseCode(e).changes_code());
     }
 }
