@@ -54,5 +54,50 @@ class ManagementTest(unittest.TestCase):
         self.assertEqual(self.db.execute("SELECT count(*) FROM audit").fetchone()[0], 0)
 
 
+    def test_http_authentication_and_csrf(self):
+        import base64
+        import hashlib
+        import http.client
+        import threading
+        from http.server import ThreadingHTTPServer
+        from urllib.parse import urlencode
+        from admin import Handler
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        server.db_path = self.path
+        server.auth_hash = hashlib.sha256(b"admin:test-password").digest()
+        server.csrf = "test-csrf"
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        auth = "Basic " + base64.b64encode(b"admin:test-password").decode("ascii")
+
+        def request(method, path, headers=None, body=None):
+            conn = http.client.HTTPConnection(*server.server_address, timeout=5)
+            try:
+                conn.request(method, path, body=body, headers=headers or {})
+                response = conn.getresponse()
+                return response.status, response.read()
+            finally:
+                conn.close()
+
+        try:
+            self.assertEqual(request("GET", "/")[0], 401)
+            self.assertEqual(request("GET", "/", {"Authorization": auth})[0], 200)
+            form = dict(device_id=A, revision="0", action="assign", label="PC",
+                        control_code="100001", pairing_code="834205", csrf="wrong")
+            headers = {"Authorization": auth, "Content-Type": "application/x-www-form-urlencoded"}
+            self.assertEqual(request("POST", "/device", headers, urlencode(form))[0], 403)
+            self.assertIsNone(self.db.execute("SELECT control_code FROM devices WHERE id=?", (A,)).fetchone()[0])
+            form["csrf"] = server.csrf
+            self.assertEqual(request("POST", "/device", headers, urlencode(form))[0], 303)
+            self.assertEqual(self.db.execute("SELECT control_code FROM devices WHERE id=?", (A,)).fetchone()[0], 100001)
+            status, body = request("GET", "/", {"Authorization": auth})
+            self.assertEqual(status, 200)
+            self.assertNotIn(b"834205", body)
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=3)
+
 if __name__ == "__main__":
     unittest.main()
