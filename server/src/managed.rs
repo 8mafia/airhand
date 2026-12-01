@@ -46,11 +46,17 @@ fn database(path: &Path) -> Result<Connection> {
 }
 
 fn policy(db: &Connection, id: &str) -> Result<Option<Policy>> {
-    let row = db.query_row(
+    let stored: Option<(u32, String, i64)> = db.query_row(
         "SELECT control_code,pairing_code,revision FROM devices WHERE id=?1 AND enabled=1",
         [id],
-        |r| Ok(Policy { code: r.get(0)?, pairing: r.get(1)?, revision: r.get(2)? }),
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
     ).optional()?;
+    let row = match stored {
+        Some((code, pairing, revision)) => Some(Policy {
+            code, pairing, revision: u64::try_from(revision).context("invalid policy revision")?,
+        }),
+        None => None,
+    };
     if let Some(p) = &row {
         anyhow::ensure!((airhand_proto::CODE_MIN..=airhand_proto::CODE_MAX).contains(&p.code)
             && p.pairing.len() == 6 && p.pairing.bytes().all(|b| b.is_ascii_digit()),
@@ -117,6 +123,7 @@ impl Managed {
     /// unavailable database closes the connection; an offline host receives
     /// the latest policy upon reconnection.
     pub async fn heartbeat(&self, id: String, revision: u64) -> Result<bool> {
+        let revision = i64::try_from(revision).context("policy revision exceeds SQLite range")?;
         let path = self.path.clone();
         tokio::task::spawn_blocking(move || {
             let db = database(&path)?;
