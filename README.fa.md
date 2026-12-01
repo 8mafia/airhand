@@ -103,7 +103,7 @@ docker compose logs airhand | grep -i fingerprint
 ### ورود به پنل محلی
 
 ```bash
-ssh -N -L 8081:127.0.0.1:8081 <authorized-ssh-user>@<server-address>
+ssh -N -L 8081:127.0.0.1:8081 'SSH_USER@SERVER_ADDRESS'
 ```
 
 در مرورگر سیستم مدیریتی، http://127.0.0.1:8081/ را باز و با رمز ادمین وارد شوید. پورت 8081 برای بازیابی محلی روی Loopback است و نباید مستقیم روی اینترنت یا Reverse Proxy عمومی منتشر شود.
@@ -209,7 +209,7 @@ Web Console به‌صورت پیش‌فرض روی TCP 8080 است و رمز و 
 cd client
 npm ci
 export AIRHAND_SERVER=relay.example.com:4433
-export AIRHAND_SERVER_FP=<actual-64-hex-fingerprint>
+export AIRHAND_SERVER_FP='REPLACE_WITH_ACTUAL_64_HEX_FINGERPRINT'
 export AIRHAND_UPDATE_REPO=8mafia/airhand
 npm run tauri build
 ```

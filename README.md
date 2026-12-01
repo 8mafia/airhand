@@ -101,7 +101,7 @@ The password is in the protected root .env file; retrieve it privately on the ho
 ### Open the local management panel
 
 ```bash
-ssh -N -L 8081:127.0.0.1:8081 <authorized-ssh-user>@<server-address>
+ssh -N -L 8081:127.0.0.1:8081 'SSH_USER@SERVER_ADDRESS'
 ```
 
 Open http://127.0.0.1:8081/ locally and authenticate with the admin password. This recovery listener stays on host loopback. Never proxy or publish port 8081 directly to the Internet.
@@ -203,7 +203,7 @@ For desktop, install the prerequisites from [Building](docs/building.md) (Rust, 
 cd client
 npm ci
 export AIRHAND_SERVER=relay.example.com:4433
-export AIRHAND_SERVER_FP=<actual-64-hex-fingerprint>
+export AIRHAND_SERVER_FP='REPLACE_WITH_ACTUAL_64_HEX_FINGERPRINT'
 export AIRHAND_UPDATE_REPO=8mafia/airhand
 npm run tauri build
 ```
