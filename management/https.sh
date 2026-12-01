@@ -16,7 +16,12 @@ trap 'kill -TERM "$pid" 2>/dev/null || true; wait "$pid" || true; exit 0' TERM I
 last=''
 while kill -0 "$pid" 2>/dev/null; do
     domain="$(cat /tls/domain 2>/dev/null || true)"
-    # Defense in depth: no interpolation of arbitrary configuration directives.
+    # Defense in depth: reject every byte outside the hostname alphabet,
+    # including whitespace/newlines before invoking grep.
+    case "$domain" in
+        *[!a-z0-9.-]*) sleep 5; continue ;;
+    esac
+    # No interpolation of arbitrary configuration directives.
     if [ -n "$domain" ] && [ "$domain" != "$last" ] && [ "$(printf '%s' "$domain" | wc -c)" -le 253 ] &&
        printf '%s\n' "$domain" | grep -Eq '^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]([a-z0-9-]{0,61}[a-z0-9])?$'; then
         cat >/tmp/request.Caddyfile <<EOF

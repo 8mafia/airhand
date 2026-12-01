@@ -14,7 +14,7 @@ def normalize_domain(value):
     name = value.strip().lower().removesuffix(".")
     if len(name) > 253 or not all(LABEL.fullmatch(p) for p in name.split(".")) or "." not in name:
         raise ValueError("Enter a public DNS hostname without scheme, port or path.")
-    if name.split(".")[-1].isdigit() or name.endswith((".localhost", ".local", ".internal", ".invalid", ".test", ".example", ".onion", ".home.arpa")):
+    if not name.split(".")[-1][0].isalpha() or name.endswith((".localhost", ".local", ".internal", ".invalid", ".test", ".example", ".onion", ".home.arpa")):
         raise ValueError("A public DNS hostname is required.")
     try:
         ipaddress.ip_address(name)
