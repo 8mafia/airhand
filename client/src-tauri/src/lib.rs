@@ -111,7 +111,6 @@ impl Hosting {
             Hosting::Service(link) => link.send(match cmd {
                 HostCmd::KickAll => winsvc::ipc::ToAgent::KickAll,
                 HostCmd::NewCode => winsvc::ipc::ToAgent::NewCode,
-                HostCmd::UseCode(enrollment) => winsvc::ipc::ToAgent::UseCode { enrollment },
             }),
         }
     }
@@ -697,81 +696,6 @@ async fn set_server_config(
     server_config().await
 }
 
-/// Redeem a reservation for this local host (not a remote host).
-#[tauri::command]
-async fn set_custom_control_code(
-    window: tauri::WebviewWindow,
-    state: tauri::State<'_, AppState>,
-    token: String,
-) -> Result<(), String> {
-    if window.label() != CONSOLE {
-        return Err("Only the local console can change the host control code".into());
-    }
-    let enrollment = airhand_link::host::Enrollment::parse(&token)
-        .map_err(|_| "Invalid server-issued enrollment credential".to_string())?;
-    let mut status = state.hub.subscribe();
-    {
-        let snapshot = status.borrow();
-        if snapshot.host.code.is_none() || snapshot.host.code == Some(enrollment.code()) {
-            return Err("Connect the host first and choose a different code".into());
-        }
-        #[cfg(windows)]
-        if state.service_mode && !snapshot.service.is_some_and(|s| s.connected) {
-            return Err("The local service is not connected".into());
-        }
-        let services = state.services.lock().unwrap();
-        let host = services.host.as_ref().ok_or_else(|| "Local host is not running".to_string())?;
-        host.send(HostCmd::UseCode(enrollment));
-    }
-    let applied = status.wait_for(|s| s.host.code == Some(enrollment.code()));
-    if !matches!(tokio::time::timeout(Duration::from_secs(20), applied).await, Ok(Ok(_))) {
-        return Err("Requested code not confirmed; check the actual code in the tray".into());
-    }
-    Ok(())
-}
-
-/// Change the local host's pairing code; never a remote-console command.
-#[tauri::command]
-async fn set_custom_pairing_code(
-    window: tauri::WebviewWindow,
-    state: tauri::State<'_, AppState>,
-    code: String,
-) -> Result<(), String> {
-    if window.label() != CONSOLE {
-        return Err("Only the local main console can change the host pairing code".into());
-    }
-    let code = airhand_proto::parse_pairing(&code)
-        .ok_or_else(|| "Enter exactly six digits".to_string())?;
-    let mut status = state.hub.subscribe();
-    if status.borrow().host.pairing.as_deref() == Some(code.as_str()) {
-        return Err("Choose a different pairing code".into());
-    }
-    let gate = {
-        let sv = state.services.lock().unwrap();
-        match &sv.host {
-            Some(Hosting::InProcess(h)) => Some(h.gate().clone()),
-            #[cfg(windows)]
-            Some(Hosting::Service(link)) if status.borrow().service.is_some_and(|s| s.connected) => {
-                link.send(winsvc::ipc::ToAgent::SetPairingCode { code: code.clone() });
-                None
-            }
-            _ => return Err("The local host is not available".into()),
-        }
-    };
-    if let Some(gate) = gate {
-        let selected = code.clone();
-        if !tauri::async_runtime::spawn_blocking(move || gate.set_pairing_code(&selected))
-            .await.map_err(|_| "Could not change the pairing code".to_string())? {
-            return Err("Choose a different valid pairing code".into());
-        }
-    }
-    let applied = status.wait_for(|s| s.host.pairing.as_deref() == Some(code.as_str()) && !s.host.pairing_locked);
-    if !matches!(tokio::time::timeout(Duration::from_secs(5), applied).await, Ok(Ok(_))) {
-        return Err("The host did not confirm the change; check the tray".into());
-    }
-    Ok(())
-}
-
 /// 控制台切换界面语言
 #[tauri::command]
 fn set_language(app: AppHandle, lang: Lang) {
@@ -1010,8 +934,6 @@ pub fn run() {
             devices_save,
             server_config,
             set_server_config,
-            set_custom_pairing_code,
-            set_custom_control_code,
             update_status,
             update_check,
             update_install,

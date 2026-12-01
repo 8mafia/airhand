@@ -101,8 +101,6 @@ function AppMenu({ onClose }: { onClose: () => void }) {
         )}
       </div>
 
-      {!web && <LocalControlForm />}
-      {!web && <LocalPairingForm />}
       <UpdateGroup />
 
       {/* 网页版：浏览器会拦下这些快捷键。桌面版没有“切换为被控端”：被控端一直运行，打开控制台时本机照样能被控制 */}
@@ -130,79 +128,6 @@ function AppMenu({ onClose }: { onClose: () => void }) {
         </div>
       )}
     </Popover>
-  );
-}
-
-function LocalControlForm() {
-  const t = useT();
-  const [token, setToken] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [result, setResult] = useState<"ok" | "error" | null>(null);
-  const id = useId();
-  const valid = /^[1-9][0-9]{5}:[a-fA-F0-9]{32}$/.test(token.trim());
-  return (
-    <form className="am-group" onSubmit={async (e) => {
-      e.preventDefault();
-      if (!valid || busy) return;
-      setBusy(true);
-      setResult(null);
-      try {
-        const { invoke } = await import("@tauri-apps/api/core");
-        await invoke("set_custom_control_code", { token: token.trim() });
-        setResult("ok");
-      } catch {
-        setResult("error");
-      } finally {
-        setToken("");
-        setBusy(false);
-      }
-    }}>
-      <div className="am-row am-stack">
-        <label className="am-label" htmlFor={id}>{t("hermes.controlTitle")}</label>
-        <input id={id} className="sp-input mono" type="password" autoComplete="off"
-          spellCheck={false} value={token} disabled={busy} maxLength={39}
-          onChange={(e) => { setToken(e.target.value); setResult(null); }} />
-        <div className="am-hint">{t("hermes.controlHint")}</div>
-        <button className="chip-btn" type="submit" disabled={busy || !valid}>{t("hermes.controlSave")}</button>
-        {result && <div className="am-hint" role="status">{t(result === "ok" ? "hermes.controlOk" : "hermes.controlError")}</div>}
-      </div>
-    </form>
-  );
-}
-
-function LocalPairingForm() {
-  const t = useT();
-  const [code, setCode] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [result, setResult] = useState<"ok" | "error" | null>(null);
-  const id = useId();
-  return (
-    <form className="am-group" onSubmit={async (e) => {
-      e.preventDefault();
-      if (busy || !/^[0-9]{6}$/.test(code)) return;
-      setBusy(true);
-      setResult(null);
-      try {
-        const { invoke } = await import("@tauri-apps/api/core");
-        await invoke("set_custom_pairing_code", { code });
-        setCode("");
-        setResult("ok");
-      } catch {
-        setResult("error");
-      } finally {
-        setBusy(false);
-      }
-    }}>
-      <div className="am-row am-stack">
-        <label className="am-label" htmlFor={id}>{t("hermes.pairingTitle")}</label>
-        <input id={id} className="sp-input mono" type="password" inputMode="numeric"
-          autoComplete="off" maxLength={6} value={code} disabled={busy}
-          onChange={(e) => { setCode(e.target.value.replace(/[^0-9]/g, "")); setResult(null); }} />
-        <div className="am-hint">{t("hermes.pairingHint")}</div>
-        <button className="chip-btn" type="submit" disabled={busy || !/^[0-9]{6}$/.test(code)}>{t("hermes.pairingSave")}</button>
-        {result && <div role="status" className="am-hint">{t(result === "ok" ? "hermes.pairingOk" : "hermes.pairingError")}</div>}
-      </div>
-    </form>
   );
 }
 

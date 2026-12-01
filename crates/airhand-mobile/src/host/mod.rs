@@ -89,7 +89,6 @@ pub enum Op {
     KickAll,
     /// 断开所有控制端并更换控制码
     NewCode,
-    UseCode { token: String },
     /// 屏幕尺寸变了（旋转）
     Displays { displays: Vec<DisplayInfo> },
     /// 编码器（重新）创建了
@@ -106,7 +105,6 @@ pub enum Op {
     OfferFiles { files: Vec<crate::files::FdFile> },
     /// 换一个配对码（暂停了的配对随之恢复）
     NewPairingCode,
-    SetPairingCode { code: String },
     /// 忘掉所有配对过的控制端
     ForgetPaired,
 }
@@ -315,11 +313,6 @@ impl Host {
             Op::NewCode => {
                 let _ = self.cmd.send(HostCmd::NewCode);
             }
-            Op::UseCode { token } => {
-                let enrollment = airhand_link::host::Enrollment::parse(&token)?;
-                self.cmd.send(HostCmd::UseCode(enrollment))
-                    .map_err(|_| anyhow::anyhow!("local host is not running"))?;
-            }
             Op::Displays { displays } => {
                 let mut info = sh.info.lock().unwrap();
                 if info.displays != displays {
@@ -374,9 +367,6 @@ impl Host {
                 }
             }
             Op::NewPairingCode => sh.pairing.new_code(),
-            Op::SetPairingCode { code } => {
-                anyhow::ensure!(sh.pairing.set_code(&code), "choose a different valid pairing code");
-            }
             Op::ForgetPaired => sh.pairing.forget(),
         }
         Ok(())
@@ -420,7 +410,7 @@ impl HostEvents for Shared {
 
     fn kicked(&self, cmd: HostCmd) {
         // 更换控制码：配对码也换一个、配对过的全部忘掉（和桌面版一样）；只是断开所有控制端的话，配对过的还能连回来
-        if cmd.changes_code() {
+        if cmd == HostCmd::NewCode {
             self.pairing.reset();
         }
     }
@@ -481,7 +471,6 @@ mod tests {
             r#"{"op":"encoder","info":{"codec":"h264","name":"c2.qti.avc.encoder","hardware":true,"width":1080,"height":2400}}"#,
             r#"{"op":"displays","displays":[]}"#,
             r#"{"op":"newPairingCode"}"#,
-            r#"{"op":"setPairingCode","code":"639204"}"#,
             r#"{"op":"forgetPaired"}"#,
         ] {
             serde_json::from_str::<Op>(op).unwrap_or_else(|e| panic!("{op}: {e}"));

@@ -72,13 +72,6 @@
     <string name="share_pairing_desc">A device connecting for the first time also needs this code. Once paired, the control code alone is enough</string>
     <string name="share_pairing_locked">Pairing is paused after too many wrong codes. Pick a new pairing code to allow pairing again</string>
     <string name="share_pairing_new">New pairing code</string>
-    <string name="hermes_control_title">Reserved control code</string>
-    <string name="hermes_control_hint">Enter the private credential issued by the relay administrator. This disconnects controllers, retires the old code, and resets pairing. An invalid credential may result in a new random code.</string>
-    <string name="hermes_control_error">Could not request the reserved code.</string>
-    <string name="hermes_control_check">Request sent. Check the actual control code after reconnecting.</string>
-    <string name="hermes_pairing_title">Custom pairing code</string>
-    <string name="hermes_pairing_hint">Choose a different, hard-to-guess six-digit code. Existing paired devices remain trusted.</string>
-    <string name="hermes_pairing_error">Could not change the pairing code.</string>
     <plurals name="share_forget_paired">
         <item quantity="one">Forget %1$d paired device</item>
         <item quantity="other">Forget %1$d paired devices</item>

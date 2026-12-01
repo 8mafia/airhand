@@ -106,34 +106,6 @@ pub fn server_config(
     Ok(cfg)
 }
 
-/// Hold an exclusive process-level lock for the database lifetime. The broker
-/// keeps an authoritative in-memory index, so an offline reservation must not
-/// modify the DB while a relay using this version is running.
-fn lock_database(path: &std::path::Path) -> Result<std::fs::File> {
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir)?;
-    }
-    let mut name = path.as_os_str().to_os_string();
-    name.push(".lock");
-    let file = std::fs::OpenOptions::new()
-        .read(true).write(true).create(true).truncate(false).open(name)?;
-    file.try_lock().map_err(|e| anyhow::anyhow!("database already in use or cannot be locked: {e}"))?;
-    Ok(file)
-}
-
-async fn reserve_code(path: &std::path::Path, code: u32) -> Result<[u8; 16]> {
-    anyhow::ensure!((airhand_proto::CODE_MIN..=airhand_proto::CODE_MAX).contains(&code),
-        "control code must be between 100000 and 999999");
-    anyhow::ensure!(path.is_file(), "start and stop the relay once before reserving codes");
-    let mut bindings = codes::Bindings::open(Some(path))?;
-    anyhow::ensure!((bindings.assignable())(code), "code is already assigned or retired");
-    // Enrollment tokens are random and valid only while their database binding exists.
-    let secret: [u8; 16] = rand::random();
-    anyhow::ensure!(bindings.bind(code, &secret, None), "reservation did not change the binding");
-    anyhow::ensure!(bindings.barrier().wait(Duration::from_secs(10)).await, "reservation not confirmed on disk");
-    Ok(secret)
-}
-
 #[tokio::main]
 async fn main() -> Result<()> {
     tracing_subscriber::fmt()
@@ -155,19 +127,6 @@ async fn main() -> Result<()> {
             .map(|d| d.join("airhand.db"))
             .unwrap_or_else(|| PathBuf::from("airhand.db")),
     };
-    let _db_lock = lock_database(&db_path)?;
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    if !args.is_empty() {
-        anyhow::ensure!(args.len() == 2 && args[0] == "reserve-code",
-            "usage: airhand-server [reserve-code SIX_DIGIT_CODE]");
-        let code: u32 = args[1].parse().context("invalid six-digit control code")?;
-        let secret = reserve_code(&db_path, code).await?;
-        // This is a credential, intentionally written to the invoking administrator's
-        // terminal only. It is never written to the relay's normal tracing logs.
-        let hex: String = secret.iter().map(|b| format!("{b:02x}")).collect();
-        println!("{code}:{hex}");
-        return Ok(());
-    }
     let names: Vec<String> = env_or("AIRHAND_CERT_NAMES", "airhand,localhost")
         .split(',')
         .map(|s| s.trim().to_string())
@@ -353,26 +312,5 @@ mod size_tests {
         assert!(parse_size("99999999999999999999").is_err());
         assert_eq!(format_size(50 << 20), "50.0 MiB");
         assert_eq!(format_size(12), "12 B");
-    }
-}
-
-#[cfg(test)]
-mod reservation_tests {
-    use super::*;
-
-    #[tokio::test]
-    async fn reservation_persists_and_rejects_duplicates() {
-        let dir = std::env::temp_dir().join(format!("airhand-reserve-{:016x}", rand::random::<u64>()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let db = dir.join("airhand.db");
-        assert!(reserve_code(&db, 123456).await.is_err());
-        drop(codes::Bindings::open(Some(&db)).unwrap());
-        let token = reserve_code(&db, 123456).await.unwrap();
-        assert!(reserve_code(&db, 123456).await.is_err());
-        let bindings = codes::Bindings::open(Some(&db)).unwrap();
-        assert!(matches!(bindings.check(123456, &token), codes::Owner::Current));
-        assert!(matches!(bindings.check(123456, &[0; 16]), codes::Owner::Other));
-        drop(bindings);
-        let _ = std::fs::remove_dir_all(dir);
     }
 }

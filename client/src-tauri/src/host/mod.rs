@@ -340,7 +340,7 @@ impl HostEvents for TrayStatus {
 
     fn kicked(&self, cmd: HostCmd) {
         // 更换控制码：配对码也换一个，配对过的控制端全部忘掉（被断开的人不能拿着旧的配对连回来）
-        if cmd.changes_code() {
+        if cmd == HostCmd::NewCode {
             self.gate.reset();
         }
     }
