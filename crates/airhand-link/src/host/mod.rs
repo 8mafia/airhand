@@ -35,7 +35,7 @@ use std::time::Duration;
 use airhand_proto::MAX_SIGNAL_MSG;
 use airhand_proto::Role;
 use airhand_proto::session::ByeReason;
-use airhand_proto::signal::{ClientMsg, Peer, Reclaim, ServerMsg};
+use airhand_proto::signal::{ClientMsg, DeviceCredential, Peer, Reclaim, ServerMsg};
 use anyhow::{Result, anyhow, bail};
 use quinn::Connection;
 use tokio::sync::{mpsc, watch};
@@ -59,6 +59,21 @@ pub use session::{
 };
 pub use streams::{Admitted, ControllerReceiver, HostStreams, Writer};
 
+/// Derive an independent enrollment credential from the persistent local
+/// host identity. The identity private key itself is never sent to the relay.
+pub fn enrollment_credential(identity: &crate::secure::Identity) -> DeviceCredential {
+    use sha2::{Digest, Sha256};
+    let mut digest = Sha256::new();
+    digest.update(b"airhand managed enrollment credential v1\0");
+    digest.update(identity.private());
+    DeviceCredential { bytes: digest.finalize().into() }
+}
+
+pub fn enrollment_id(credential: &DeviceCredential) -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(credential.bytes).iter().map(|b| format!("{b:02x}")).collect()
+}
+
 /// 本机用户的命令（托盘菜单、Android 的界面）
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HostCmd {
@@ -80,6 +95,14 @@ impl HostCmd {
 
 /// 被控端服务发生的事（桌面版写进托盘的状态，Android 变成给 Kotlin 的事件）
 pub trait HostEvents: Send + Sync + 'static {
+    /// Managed clients prove their stable device identity, not a requested code.
+    fn managed_credential(&self) -> Option<DeviceCredential> { None }
+
+    /// Apply only policy received from the certificate-pinned management relay.
+    /// Returning false prevents the host from becoming reachable.
+    fn apply_managed_policy(&self, _pairing: String, _control_changed: bool)
+        -> impl Future<Output = bool> + Send { async { false } }
+
     /// 与服务器的连接状态（注册成功之后才算 `Connected`）
     fn server(&self, state: ServerState);
     /// 注册成功（每次连上服务器都会），或者服务器换了密钥（本机用户断开所有控制端之后）。
@@ -141,9 +164,13 @@ pub async fn run<E, S, F>(
         reclaim,
         rekey: false,
     };
+    let credential = events.managed_credential();
+    if let Some(c) = &credential {
+        info!(enrollment_id = %enrollment_id(c), "managed AirHand device identity");
+    }
     loop {
         reconnect.begin();
-        let result = connect_once(&link, keep, &mut id, &*events, &session, &mut cmds).await;
+        let result = connect_once(&link, keep, &mut id, &*events, &session, &mut cmds, credential.as_ref()).await;
         events.offline();
         reconnect.end("host", result).await;
     }
@@ -166,6 +193,7 @@ async fn connect_once<E, S, F>(
     events: &E,
     session: &S,
     cmds: &mut mpsc::UnboundedReceiver<HostCmd>,
+    credential: Option<&DeviceCredential>,
 ) -> Result<()>
 where
     E: HostEvents,
@@ -173,10 +201,21 @@ where
     F: Future<Output = ()> + Send + 'static,
 {
     // 注册紧跟着版本握手发出去，不等服务器回答 Hello（省一个往返）
-    let register = ClientMsg::Register {
-        reclaim: id.reclaim,
-        keep,
-        rekey: id.rekey && id.reclaim.is_some(),
+    let register = if let Some(c) = credential {
+        // Never send a device enrollment credential to an unpinned relay.
+        anyhow::ensure!(matches!(&link.trust, crate::net::Trust::Pinned(_)),
+            "managed enrollment requires a fixed relay certificate fingerprint");
+        ClientMsg::ManagedRegister {
+            credential: c.clone(),
+            reclaim: id.reclaim,
+            rekey: id.rekey && id.reclaim.is_some(),
+        }
+    } else {
+        ClientMsg::Register {
+            reclaim: id.reclaim,
+            keep,
+            rekey: id.rekey && id.reclaim.is_some(),
+        }
     };
     let mut sig = net::connect_signal(link, Role::Host, Some(&register)).await?;
     let reclaim = &mut id.reclaim;
@@ -197,7 +236,7 @@ where
     let first = tokio::time::timeout(Duration::from_secs(10), rx.recv())
         .await
         .map_err(|_| anyhow!("registration timed out"))?;
-    let Some(first) = first else {
+    let Some(mut first) = first else {
         // 例如这个网络短时间内申请了太多新的控制码：服务器关闭连接时写明了原因
         match tokio::time::timeout(Duration::from_secs(2), sig.conn.closed()).await {
             Ok(quinn::ConnectionError::ApplicationClosed(c)) => bail!(
@@ -208,9 +247,28 @@ where
             Err(_) => bail!("the server closed the control stream before registering"),
         }
     };
-    let ServerMsg::Registered { code, secret } = first else {
-        bail!("registration failed: {first:?}");
+    let expected_code = if credential.is_some() {
+        let ServerMsg::ManagedPolicy { control_code, pairing, revision } = first else {
+            bail!("managed relay did not provide an administrator policy");
+        };
+        anyhow::ensure!((airhand_proto::CODE_MIN..=airhand_proto::CODE_MAX).contains(&control_code),
+            "invalid managed control code");
+        let control_changed = reclaim.map(|r| r.code) != Some(control_code);
+        anyhow::ensure!(events.apply_managed_policy(pairing.code, control_changed).await,
+            "could not apply managed pairing policy");
+        write_msg(&mut sig.send, &ClientMsg::PolicyApplied { revision }).await?;
+        first = tokio::time::timeout(Duration::from_secs(10), rx.recv()).await
+            .map_err(|_| anyhow!("managed registration timed out"))?
+            .ok_or_else(|| anyhow!("managed registration closed"))?;
+        Some(control_code)
+    } else {
+        None
     };
+    let ServerMsg::Registered { code, secret } = first else {
+        bail!("unexpected registration response");
+    };
+    anyhow::ensure!(expected_code.is_none_or(|expected| expected == code),
+        "relay did not assign the administrator-selected code");
     if reclaim.is_some_and(|r| r.code != code) {
         info!("the previous control code isn't available anymore, got a new one");
     }
@@ -286,6 +344,10 @@ where
                 }
             }
             Some(cmd) = cmds.recv() => {
+                if credential.is_some() && cmd == HostCmd::NewCode {
+                    warn!("only the administrator may change the control code");
+                    continue;
+                }
                 info!(?cmd, "command from the local user");
                 if cmd == HostCmd::KickAll {
                     // 先让服务器换密钥（之前发出的重连凭证随之作废），再让会话发 Bye：

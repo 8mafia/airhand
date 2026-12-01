@@ -17,7 +17,6 @@ import {
   IconChevron,
   IconCopy,
   IconKeyboard,
-  IconPencil,
   IconRefresh,
   IconServer,
   IconSettings,
@@ -408,12 +407,7 @@ function ServerPanel({ onClose }: { onClose: () => void }) {
                     {t("server.unpinned")}
                   </span>
                 )}
-                {api.serverSettings && (
-                  <button className="chip-btn" title={t("server.editHint")} onClick={() => setEditing(true)}>
-                    <IconPencil size={12} />
-                    <span>{t("server.edit")}</span>
-                  </button>
-                )}
+                {api.kind === "desktop" && <span className="muted small">{t("server.managed")}</span>}
               </span>
             </div>
             <div className="sp-addr mono">{app.server}</div>

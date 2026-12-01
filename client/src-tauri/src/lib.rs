@@ -654,6 +654,9 @@ async fn set_server_config(
     server: String,
     fingerprint: String,
 ) -> Result<config::ServerConfig, Problem> {
+    if !cfg!(test) {
+        return Err(Problem::failed("relay settings are administrator-managed"));
+    }
     let choice = config::ServerChoice::new(&server, &fingerprint)
         .map_err(|e| Problem::failed(format!("{e:#}")))?;
     // Windows 安装版：配置文件由服务里的被控端维护（托盘没有写权限），经命名管道交给它写、换服务器。

@@ -168,17 +168,65 @@ pub enum ClientMsg {
         #[cbor(n(0), with = "minicbor::bytes")]
         secret: [u8; 16],
     },
+    /// Managed clients prove their stable enrollment identity. They cannot request a code.
+    #[n(5)]
+    ManagedRegister {
+        #[n(0)]
+        credential: DeviceCredential,
+        #[n(1)]
+        reclaim: Option<Reclaim>,
+        #[n(2)]
+        rekey: bool,
+    },
+    /// Acknowledge local application of the authenticated management policy.
+    #[n(6)]
+    PolicyApplied {
+        #[n(0)]
+        revision: u64,
+    },
+}
+
+/// A per-installation credential, sent only over a pinned relay connection.
+/// Never include its bytes in Debug output, error messages or telemetry.
+#[derive(Encode, Decode, Clone, PartialEq, Eq)]
+pub struct DeviceCredential {
+    #[cbor(n(0), with = "minicbor::bytes")]
+    pub bytes: [u8; 32],
+}
+
+impl std::fmt::Debug for DeviceCredential {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("DeviceCredential([redacted])")
+    }
+}
+
+#[derive(Encode, Decode, Clone)]
+pub struct ManagedPairing {
+    #[n(0)]
+    pub code: String,
+}
+
+impl std::fmt::Debug for ManagedPairing {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("ManagedPairing([redacted])")
+    }
 }
 
 /// 重连凭证（见模块说明）。对客户端来说是不透明的，原样带回即可
 pub type ResumeToken = [u8; 16];
 
-#[derive(Encode, Decode, Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Encode, Decode, Serialize, Deserialize, Clone, Copy, PartialEq, Eq)]
 pub struct Reclaim {
     #[n(0)]
     pub code: u32,
     #[cbor(n(1), with = "minicbor::bytes")]
     pub secret: [u8; 16],
+}
+
+impl std::fmt::Debug for Reclaim {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Reclaim").field("code", &self.code).finish_non_exhaustive()
+    }
 }
 
 /// 服务器 → 客户端（版本握手之后）。变体的编号是线上的类型，不能改、不能复用
@@ -229,6 +277,16 @@ pub enum ServerMsg {
     Rekeyed {
         #[cbor(n(0), with = "minicbor::bytes")]
         secret: [u8; 16],
+    },
+    /// Managed host must apply this policy before the relay announces its code.
+    #[n(6)]
+    ManagedPolicy {
+        #[n(0)]
+        control_code: u32,
+        #[n(1)]
+        pairing: ManagedPairing,
+        #[n(2)]
+        revision: u64,
     },
 }
 

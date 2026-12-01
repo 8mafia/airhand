@@ -65,6 +65,7 @@ export default {
   "menu.config": "配置文件",
   "menu.configHint": "设置和我的设备都保存在这个文件里",
   "menu.copy": "复制",
+  "server.managed": "由管理员管理",
   "menu.copied": "已复制",
   "menu.shortcuts": "键盘快捷键",
   "menu.shortcutsHint": "没有在操作远程电脑时可用",

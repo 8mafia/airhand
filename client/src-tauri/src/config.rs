@@ -292,8 +292,14 @@ fn parse(text: &str) -> Result<Settings> {
 
 /// 现在用的中转服务器设置：启动时按配置文件，之后在控制台里改了就换掉（[`set_server`]、[`apply_server`]）
 static LINK: LazyLock<watch::Sender<Arc<LinkConfig>>> = LazyLock::new(|| {
-    let s = settings();
-    watch::Sender::new(new_link(&s.server, &s.server_fp))
+    if cfg!(test) {
+        let s = settings();
+        watch::Sender::new(new_link(&s.server, &s.server_fp))
+    } else {
+        // The managed build always uses its provisioned relay, even if a
+        // previously installed unmanaged client left overrides on disk.
+        watch::Sender::new(new_link(DEFAULT_SERVER, DEFAULT_SERVER_FP))
+    }
 });
 
 fn new_link(server: &str, fp: &str) -> Arc<LinkConfig> {
@@ -428,6 +434,7 @@ fn default_fingerprint() -> String {
 /// 换中转服务器的设置（控制台里改的）：先写进配置文件，写进去了再换（写不进去就不换，不然重新启动之后又变回去），
 /// 本进程里的被控端和控制台随之用新的设置重新连接（见 [`watch_link`]）。要写文件：不在主线程、异步任务里调用
 pub fn set_server(c: &ServerChoice) -> Result<()> {
+    anyhow::ensure!(cfg!(test), "relay settings are administrator-managed");
     edit(|doc| {
         put_server(doc, c);
         Ok(())
@@ -439,6 +446,7 @@ pub fn set_server(c: &ServerChoice) -> Result<()> {
 /// 只换本进程用的，不写配置文件（Windows 安装版的托盘：配置文件由服务里的被控端写，它换好了托盘跟着换，
 /// 见 `winsvc::ipc`）。和现在的一样时什么也不做，返回有没有换
 pub fn apply_server(c: &ServerChoice) -> bool {
+    if !cfg!(test) { return false; }
     LINK.send_if_modified(|link| {
         if ServerChoice::of(link) == *c {
             return false;

@@ -152,6 +152,27 @@ impl Pairing {
         info!("new pairing code");
     }
 
+    /// Apply an authenticated admin policy. The same code never clears a
+    /// pairing lockout, even after reconnecting. A genuine change revokes old
+    /// pairings and invalidates outstanding attempts.
+    pub fn apply_managed(&self, input: &str, control_changed: bool) -> bool {
+        let Some(code) = airhand_proto::parse_pairing(input) else { return false; };
+        let mut st = self.lock();
+        let changed = st.saved.code != code;
+        if !changed && !control_changed { return true; }
+        if changed {
+            st.saved.code = code;
+            st.saved.locked = false;
+            st.failures = 0;
+        }
+        st.saved.paired.clear();
+        st.pending = 0;
+        st.generation += 1;
+        self.store.changed(&st.saved);
+        info!("administrator pairing policy applied");
+        true
+    }
+
     /// 忘掉所有配对过的控制端：它们下次要重新输入配对码
     pub fn forget(&self) {
         let mut st = self.lock();
@@ -335,6 +356,24 @@ mod tests {
         assert!(!p.state().locked);
         assert_eq!(store.last(), p.state());
         assert_eq!(p.state().paired.len(), 1);
+    }
+
+    #[test]
+    fn managed_policy_does_not_unlock_on_reconnect_and_revokes_old_pairings() {
+        let store = Saved::default();
+        let p = Pairing::new(None, store.clone());
+        assert!(p.apply_managed("834205", true));
+        let known = key();
+        assert!(p.begin().unwrap().complete(known, "PC"));
+        let attempts: Vec<_> = (0..MAX_FAILURES).map(|_| p.begin().unwrap()).collect();
+        drop(attempts);
+        assert!(p.state().locked);
+        assert!(p.apply_managed("834205", false));
+        assert!(p.state().locked && p.is_known(&known));
+        assert!(!p.apply_managed("12", false));
+        assert!(p.apply_managed("437185", false));
+        assert!(!p.state().locked && !p.is_known(&known));
+        assert_eq!(store.last().code, "437185");
     }
 
     #[test]

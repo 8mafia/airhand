@@ -19,6 +19,7 @@
 
 mod broker;
 mod codes;
+mod managed;
 mod tls;
 
 use std::net::SocketAddr;
@@ -190,14 +191,18 @@ async fn main() -> Result<()> {
         ),
     }
 
-    let broker = broker::Broker::new(broker::Config {
+    let management = std::env::var_os("AIRHAND_MANAGED_DB")
+        .filter(|p| !p.is_empty())
+        .map(|p| managed::Managed::open(PathBuf::from(p)))
+        .transpose()?;
+    let broker = broker::Broker::new_managed(broker::Config {
         max_sessions_per_host: max_sessions,
         db: Some(db_path),
         max_conns_per_ip,
         new_codes_per_ip,
         connects_per_minute,
         file_limit,
-    })?;
+    }, management)?;
     tokio::spawn(broker.clone().janitor());
     {
         let broker = broker.clone();

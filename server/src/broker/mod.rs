@@ -143,6 +143,7 @@ impl SignalTx {
 
 pub struct Broker {
     cfg: Config,
+    managed: Option<crate::managed::Managed>,
     /// 给控制码密钥签名的服务器密钥（随数据库保存，见 [`Bindings::server_key`]）
     key: [u8; 32],
     // 锁的先后见模块说明的"锁"（按字段的顺序排）
@@ -194,9 +195,14 @@ async fn writer_loop(mut send: SendStream, mut rx: mpsc::Receiver<ServerMsg>) {
 
 impl Broker {
     pub fn new(cfg: Config) -> Result<Arc<Self>> {
+        Self::new_managed(cfg, None)
+    }
+
+    pub fn new_managed(cfg: Config, managed: Option<crate::managed::Managed>) -> Result<Arc<Self>> {
         let bindings = Bindings::open(cfg.db.as_deref())?;
         Ok(Arc::new(Self {
             cfg,
+            managed,
             key: bindings.server_key(),
             hosts: Ranked::default_with(Rank::Hosts),
             reserved: Ranked::default_with(Rank::Reserved),
