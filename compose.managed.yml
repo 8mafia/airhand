@@ -1,0 +1,28 @@
+# Opt-in managed deployment. Do not apply to a live relay until acceptance.
+# Keeps the existing TLS certificate and legacy data, but uses a separate
+# ownership database; legacy clients cannot register as hosts in managed mode.
+services:
+  airhand:
+    environment:
+      AIRHAND_MANAGED_DB: /managed/devices.db
+      AIRHAND_DB: /managed/relay-codes.db
+    volumes:
+      - ./data/managed:/managed
+  airhand-admin:
+    build:
+      context: .
+      dockerfile: management/Dockerfile
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8081:8081"
+    environment:
+      AIRHAND_ADMIN_PASSWORD: ${AIRHAND_ADMIN_PASSWORD:?Set a strong administrator password in a protected .env file}
+      AIRHAND_MANAGED_DB: /managed/devices.db
+    volumes:
+      - ./data/managed:/managed
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp
