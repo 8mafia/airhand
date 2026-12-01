@@ -22,10 +22,11 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
     cargo build --release --locked \
  && cp target/release/airhand-web /airhand-web
 
-# ── 运行（distroless，无 shell，以 root 运行）────────────
+# Runtime: Debian slim, running as root for compatibility with mounted data.
 # 以 root 运行（不用 :nonroot 标签、不设 USER）：挂载进来的 /data 不管属于谁都写得进去。目录不存在时 Docker 替你建的属于 root，
 # 自己 mkdir 的属于你的用户，nonroot（65532）都写不进去，服务会因为写不了证书而退出。代价：data/ 里生成的文件在宿主机上属于 root。
-FROM gcr.io/distroless/cc-debian12
+FROM debian:bookworm-slim
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates libgcc-s1 libstdc++6 libssl3 && rm -rf /var/lib/apt/lists/*
 COPY --from=builder /airhand-web /usr/local/bin/airhand-web
 COPY --from=ui /ui/dist /usr/share/airhand/www
 ENV AIRHAND_WEB_LISTEN=0.0.0.0:8080 \
