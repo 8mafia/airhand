@@ -105,6 +105,7 @@ pub enum Op {
     OfferFiles { files: Vec<crate::files::FdFile> },
     /// 换一个配对码（暂停了的配对随之恢复）
     NewPairingCode,
+    SetPairingCode { code: String },
     /// 忘掉所有配对过的控制端
     ForgetPaired,
 }
@@ -367,6 +368,9 @@ impl Host {
                 }
             }
             Op::NewPairingCode => sh.pairing.new_code(),
+            Op::SetPairingCode { code } => {
+                anyhow::ensure!(sh.pairing.set_code(&code), "choose a different valid pairing code");
+            }
             Op::ForgetPaired => sh.pairing.forget(),
         }
         Ok(())
@@ -471,6 +475,7 @@ mod tests {
             r#"{"op":"encoder","info":{"codec":"h264","name":"c2.qti.avc.encoder","hardware":true,"width":1080,"height":2400}}"#,
             r#"{"op":"displays","displays":[]}"#,
             r#"{"op":"newPairingCode"}"#,
+            r#"{"op":"setPairingCode","code":"639204"}"#,
             r#"{"op":"forgetPaired"}"#,
         ] {
             serde_json::from_str::<Op>(op).unwrap_or_else(|e| panic!("{op}: {e}"));

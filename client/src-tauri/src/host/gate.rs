@@ -79,6 +79,10 @@ impl DesktopGate {
         self.pairing.new_code();
     }
 
+    pub fn set_pairing_code(&self, code: &str) -> bool {
+        self.pairing.set_code(code)
+    }
+
     /// 忘掉所有配对过的控制端（托盘菜单）：它们下次要重新输入配对码
     pub fn forget_paired(&self) {
         self.pairing.forget();

@@ -409,6 +409,14 @@ class HostService : Service() {
             if (h != 0L) Native.hostCall(h, JSONObject().put("op", "newPairingCode").toString())
         }
 
+        fun setPairingCode(code: String): Boolean {
+            val h = instance?.handle ?: return false
+            if (h == 0L || !Regex("[0-9]{6}").matches(code)) return false
+            return runCatching {
+                Native.hostCall(h, JSONObject().put("op", "setPairingCode").put("code", code).toString())
+            }.isSuccess
+        }
+
         /** 忘掉配对过的控制端。没在共享时返回 false：调用方直接改保存的（[AirhandApp.forgetPaired]） */
         fun forgetPaired(): Boolean {
             val h = instance?.handle ?: return false

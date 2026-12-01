@@ -152,6 +152,26 @@ impl Pairing {
         info!("new pairing code");
     }
 
+    /// Locally selected code; never sent to the relay. A paused code cannot
+    /// be re-used to clear the failure budget. Existing paired identities remain.
+    pub fn set_code(&self, input: &str) -> bool {
+        let Some(code) = airhand_proto::parse_pairing(input) else {
+            return false;
+        };
+        let mut st = self.lock();
+        if st.saved.code == code {
+            return false;
+        }
+        st.saved.code = code;
+        st.saved.locked = false;
+        st.failures = 0;
+        st.pending = 0;
+        st.generation += 1;
+        self.store.changed(&st.saved);
+        info!("locally changed pairing code");
+        true
+    }
+
     /// 忘掉所有配对过的控制端：它们下次要重新输入配对码
     pub fn forget(&self) {
         let mut st = self.lock();
@@ -335,6 +355,29 @@ mod tests {
         assert!(!p.state().locked);
         assert_eq!(store.last(), p.state());
         assert_eq!(p.state().paired.len(), 1);
+    }
+
+    #[test]
+    fn custom_code_is_validated_saved_and_invalidates_in_flight_attempts() {
+        let store = Saved::default();
+        let p = Pairing::new(Some(PairingState {
+            code: "482913".into(),
+            ..Default::default()
+        }), store.clone());
+        assert!(!p.set_code("12"));
+        assert!(!p.set_code("482913"));
+        let stale = p.begin().unwrap();
+        assert!(p.set_code("639204"));
+        assert_eq!(store.last().code, "639204");
+        assert!(!stale.complete(key(), "stale"));
+        let attempts: Vec<_> = (0..MAX_FAILURES).map(|_| p.begin().unwrap()).collect();
+        drop(attempts);
+        assert!(p.state().locked);
+        assert!(!p.set_code("639204"));
+        assert!(p.state().locked);
+        assert!(p.set_code("720481"));
+        assert!(!p.state().locked);
+        assert!(p.begin().is_some());
     }
 
     #[test]

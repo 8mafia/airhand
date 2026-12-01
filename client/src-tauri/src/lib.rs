@@ -696,6 +696,48 @@ async fn set_server_config(
     server_config().await
 }
 
+/// Change the local host's pairing code; never a remote-console command.
+#[tauri::command]
+async fn set_custom_pairing_code(
+    window: tauri::WebviewWindow,
+    state: tauri::State<'_, AppState>,
+    code: String,
+) -> Result<(), String> {
+    if window.label() != CONSOLE {
+        return Err("Only the local main console can change the host pairing code".into());
+    }
+    let code = airhand_proto::parse_pairing(&code)
+        .ok_or_else(|| "Enter exactly six digits".to_string())?;
+    let mut status = state.hub.subscribe();
+    if status.borrow().host.pairing.as_deref() == Some(code.as_str()) {
+        return Err("Choose a different pairing code".into());
+    }
+    let gate = {
+        let sv = state.services.lock().unwrap();
+        match &sv.host {
+            Some(Hosting::InProcess(h)) => Some(h.gate().clone()),
+            #[cfg(windows)]
+            Some(Hosting::Service(link)) if status.borrow().service.is_some_and(|s| s.connected) => {
+                link.send(winsvc::ipc::ToAgent::SetPairingCode { code: code.clone() });
+                None
+            }
+            _ => return Err("The local host is not available".into()),
+        }
+    };
+    if let Some(gate) = gate {
+        let selected = code.clone();
+        if !tauri::async_runtime::spawn_blocking(move || gate.set_pairing_code(&selected))
+            .await.map_err(|_| "Could not change the pairing code".to_string())? {
+            return Err("Choose a different valid pairing code".into());
+        }
+    }
+    let applied = status.wait_for(|s| s.host.pairing.as_deref() == Some(code.as_str()) && !s.host.pairing_locked);
+    if !matches!(tokio::time::timeout(Duration::from_secs(5), applied).await, Ok(Ok(_))) {
+        return Err("The host did not confirm the change; check the tray".into());
+    }
+    Ok(())
+}
+
 /// 控制台切换界面语言
 #[tauri::command]
 fn set_language(app: AppHandle, lang: Lang) {
@@ -934,6 +976,7 @@ pub fn run() {
             devices_save,
             server_config,
             set_server_config,
+            set_custom_pairing_code,
             update_status,
             update_check,
             update_install,

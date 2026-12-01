@@ -49,6 +49,10 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -107,6 +111,9 @@ fun ShareTab(modifier: Modifier, snackbar: SnackbarHostState) {
     var confirmNewCode by remember { mutableStateOf(false) }
     var confirmKick by remember { mutableStateOf(false) }
     var confirmForget by remember { mutableStateOf(false) }
+    var customPairing by remember { mutableStateOf(false) }
+    var selectedPairing by remember { mutableStateOf("") }
+    var pairingError by remember { mutableStateOf(false) }
     val pairing by app.pairing.flow.collectAsState()
     var showA11yGuide by remember { mutableStateOf(false) }
     val perms = rememberPermissions()
@@ -218,6 +225,7 @@ fun ShareTab(modifier: Modifier, snackbar: SnackbarHostState) {
                     scope.launch { snackbar.showSnackbar(ctx.getString(R.string.copied)) }
                 },
                 onNewCode = { HostService.newPairingCode() },
+                onCustomCode = { selectedPairing = ""; pairingError = false; customPairing = true },
                 onForget = { confirmForget = true },
             )
 
@@ -366,6 +374,38 @@ fun ShareTab(modifier: Modifier, snackbar: SnackbarHostState) {
             },
         )
     }
+    if (customPairing) {
+        AlertDialog(
+            onDismissRequest = { customPairing = false; selectedPairing = "" },
+            title = { Text(stringResource(R.string.hermes_pairing_title)) },
+            text = {
+                Column {
+                    Text(stringResource(R.string.hermes_pairing_hint))
+                    OutlinedTextField(
+                        value = selectedPairing,
+                        onValueChange = { selectedPairing = it.filter { c -> c in '0'..'9' }.take(6); pairingError = false },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                        isError = pairingError,
+                    )
+                    if (pairingError) Text(stringResource(R.string.hermes_pairing_error))
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = selectedPairing.length == 6 && selectedPairing != pairing?.code,
+                    onClick = {
+                        if (HostService.setPairingCode(selectedPairing)) {
+                            customPairing = false
+                            selectedPairing = ""
+                        } else pairingError = true
+                    },
+                ) { Text(stringResource(R.string.save)) }
+            },
+            dismissButton = { TextButton(onClick = { customPairing = false; selectedPairing = "" }) { Text(stringResource(R.string.cancel)) } },
+        )
+    }
     if (confirmForget) {
         ConfirmDialog(
             title = stringResource(R.string.share_forget_paired_title),
@@ -395,6 +435,7 @@ private fun PairingCard(
     paired: Int,
     onCopy: () -> Unit,
     onNewCode: () -> Unit,
+    onCustomCode: () -> Unit,
     onForget: () -> Unit,
 ) {
     Card(
@@ -431,6 +472,9 @@ private fun PairingCard(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 TextButton(onClick = onNewCode, enabled = code != null) {
                     Text(stringResource(R.string.share_pairing_new))
+                }
+                TextButton(onClick = onCustomCode, enabled = code != null) {
+                    Text(stringResource(R.string.hermes_pairing_title))
                 }
                 Spacer(Modifier.weight(1f))
                 if (paired > 0) {
