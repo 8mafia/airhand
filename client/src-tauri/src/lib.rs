@@ -527,6 +527,11 @@ pub(crate) fn on_menu(app: &AppHandle, id: &str) {
         }
         #[cfg(target_os = "macos")]
         "perm_input" => host::macos::open_privacy_settings(host::macos::PrivacyPane::Accessibility),
+        "copy_enrollment" => {
+            if let Some(id) = app.state::<AppState>().hub.borrow().host.enrollment_id.clone() {
+                if let Err(e) = clipboard::set_text(&id) { warn!("copying failed: {e}"); }
+            }
+        }
         "copy_code" => {
             if let Some(code) = app.state::<AppState>().hub.borrow().host.code {
                 match clipboard::set_text(&format!("{code:06}")) {

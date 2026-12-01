@@ -267,6 +267,8 @@ impl Host {
             identity,
             files: Mutex::default(),
         });
+        let credential = airhand_link::host::enrollment_credential(&shared.identity);
+        shared.event(json!({ "type": "managedEnrollment", "id": airhand_link::host::enrollment_id(&credential) }));
         let reclaim = cfg.reclaim.and_then(|s| {
             Some(Reclaim {
                 code: s.code,

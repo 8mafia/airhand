@@ -70,8 +70,10 @@
     <string name="share_codes_message">Connect to my phone with Airhand, control code: %1$s, pairing code (only needed the first time): %2$s</string>
     <string name="share_pairing">Pairing code</string>
     <string name="share_pairing_desc">A device connecting for the first time also needs this code. Once paired, the control code alone is enough</string>
-    <string name="share_pairing_locked">Pairing is paused after too many wrong codes. Pick a new pairing code to allow pairing again</string>
+    <string name="share_pairing_locked">Pairing is paused after too many incorrect attempts. Contact your administrator.</string>
     <string name="share_pairing_new">New pairing code</string>
+    <string name="managed_codes">Codes managed by administrator</string>
+    <string name="managed_enrollment_id">Enrollment ID: %1$s</string>
     <plurals name="share_forget_paired">
         <item quantity="one">Forget %1$d paired device</item>
         <item quantity="other">Forget %1$d paired devices</item>

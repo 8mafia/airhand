@@ -14,3 +14,47 @@ AirHand is the product name. Hermes is only the deployment host's hostname.
 
 ## Release gate
 The prior local code editing candidate is superseded. Do not merge or publish until managed registration, server-side enforcement, device UI restrictions, policy sync, collision rejection, and Windows/Linux/Android end-to-end acceptance are verified. No changes to the running deployment are authorized by this source change.
+
+## Implemented candidate architecture
+
+The managed relay accepts stable per-device enrollment credentials only over a certificate-pinned connection. It rejects legacy host registration in managed mode. A newly seen identity is pending and cannot receive incoming remote-control sessions. An administrator must compare the enrollment ID shown on the local client with the ID on the management page before approval; hostname and IP are display metadata, not trusted identity.
+
+The approved policy is delivered over the relay's QUIC connection. The host applies the pairing policy and acknowledges its revision before the relay makes the assigned control code reachable. The managed relay rejects client-originated release/regeneration. When a policy changes, a short periodic check closes stale registrations and the client reconnects to receive the new policy. Offline clients receive the latest policy upon reconnection. The management page reports acknowledged revisions and a recent-heartbeat status (not instantaneous presence). Control codes are never reassigned once retired. Updating the pairing code revokes previously paired controllers and resets pairing failures only for a different code; reconnecting with the same code does not unlock a failed-pairing lockout.
+
+Desktop and Android managed builds use the baked-in relay address and fingerprint and do not accept local code-changing actions. The host can still stop sharing, disconnect controllers, revoke paired controllers, and use existing local permissions and visible session indicators. Android enrollment occurs when the host is started with the user's normal screen-sharing permission; it does not start capture or sharing in the background.
+
+The admin panel is separate from the existing remote-control Web Console. It listens on container port 8081, published to loopback only. Access through an authenticated SSH tunnel; do not expose this HTTP endpoint directly to the Internet. The admin password is separate from the Web Console password. Management changes are transactional, with duplicate-code rejection, optimistic revision checks, CSRF validation and audit history. The database is on a dedicated persistent volume. The relay administrator necessarily knows the centrally configured pairing codes; these are stored in the management DB and transmitted over the pinned TLS connection. Protect the DB and its backups as secrets. Device private keys and enrollment credentials are not displayed in the panel. This design does not claim that a malicious administrator/root user on a client cannot alter its software; server-side ownership still governs the assigned control code.
+
+## Isolated deployment (after successful CI and acceptance only)
+
+Do not run the new relay against a live deployment before backing up and verifying the existing certificate and databases. The overlay uses a separate managed binding DB, preserving the old one; devices will need explicit approval. Retain the original certificate to keep the compiled fingerprint valid.
+
+On a **test** checkout of the reviewed revision, prepare a protected environment file at the project root (not web/.env):
+```bash
+umask 077
+printf 'AIRHAND_ADMIN_PASSWORD=%s\n' "$(openssl rand -hex 24)" > .env
+chmod 600 .env
+install -d -m 700 data/managed
+docker compose -f docker-compose.yml -f compose.managed.yml config --quiet
+docker compose -f docker-compose.yml -f compose.managed.yml up -d --build
+```
+
+Do not overwrite an existing .env; add the setting to it instead. For testing on a separate host use a test relay address and its own certificate pin at build time. Do not bind a second relay to the production port or share its writable database.
+
+From your administration workstation, connect with the appropriate authorized SSH account:
+```bash
+ssh -N -L 8081:127.0.0.1:8081 <authorized-ssh-user>@<server-address>
+```
+
+Open http://127.0.0.1:8081 in your browser and authenticate as admin with the password configured above. Start an authorized managed client, verify its local enrollment ID, assign its control and pairing codes in the panel, and verify that the displayed revision is acknowledged. Use a unique random pairing code per device. Do not enter the admin password or enrollment credentials on client devices.
+
+## Acceptance still required
+
+- Pending device cannot be controlled; two distinct devices cannot claim the same admin-assigned code.
+- A legacy or modified client cannot request a different code via Register/Release.
+- Windows/Linux/Android client shows the enrollment ID and cannot change its code or relay via app settings.
+- Admin assignment and reassignment apply after reconnect, including when a device was offline.
+- Disabled device stops accepting connections; previous pairing authorization is revoked after a changed pairing code.
+- Lockout and local disconnect/stop work. Validate E2E identity checks and Android screen-sharing permission prompts.
+- Test restart/persistence, invalid credentials, network outage and rollback on isolated data.
+- Verify signed Android installer and all Windows/Linux build artifacts. Publication is disabled until these checks are reviewed.

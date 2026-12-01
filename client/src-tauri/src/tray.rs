@@ -369,6 +369,11 @@ fn awdl_items(app: &AppHandle, menu: &Menu<Wry>) -> tauri::Result<()> {
 /// 被控端：服务器状态、控制码、正在控制本机的控制端
 fn host_items(app: &AppHandle, menu: &Menu<Wry>, st: &AppStatus) -> tauri::Result<()> {
     menu.append(&label(app, server_line(&st.host.server))?)?;
+    if let Some(id) = &st.host.enrollment_id {
+        let short = id.get(..16).unwrap_or(id);
+        menu.append(&label(app, tr!("注册 ID：{short}", "Enrollment ID: {short}"))?)?;
+        menu.append(&item(app, "copy_enrollment", tr!("复制完整注册 ID", "Copy full enrollment ID"))?)?;
+    }
     {
         #[cfg(target_os = "macos")]
         permission_items(app, menu)?;

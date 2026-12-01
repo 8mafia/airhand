@@ -63,6 +63,9 @@ impl DesktopGate {
                 id
             }
         };
+        let credential = airhand_link::host::enrollment_credential(&identity);
+        let id = airhand_link::host::enrollment_id(&credential);
+        hub.send_modify(|s| s.host.enrollment_id = Some(id));
         let pairing = Pairing::new(Some(saved.pairing), ConfigStore(hub.clone()));
         let state = pairing.state();
         info!(key = %hex(identity.public()), paired = state.paired.len(), "host identity loaded");

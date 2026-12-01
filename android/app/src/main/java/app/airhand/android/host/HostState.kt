@@ -24,6 +24,7 @@ data class HostStatus(
     val running: Boolean = false,
     /** 服务器分配的控制码（6 位） */
     val code: String? = null,
+    val enrollmentId: String? = null,
     val server: ServerState = ServerState.Connecting,
     val viewers: List<Viewer> = emptyList(),
     /** 有人在看画面 */

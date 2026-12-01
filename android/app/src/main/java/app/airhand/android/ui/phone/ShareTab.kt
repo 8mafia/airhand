@@ -104,7 +104,6 @@ fun ShareTab(modifier: Modifier, snackbar: SnackbarHostState) {
     val scope = rememberCoroutineScope()
     val st by HostState.flow.collectAsState()
     var confirmStop by remember { mutableStateOf(false) }
-    var confirmNewCode by remember { mutableStateOf(false) }
     var confirmKick by remember { mutableStateOf(false) }
     var confirmForget by remember { mutableStateOf(false) }
     val pairing by app.pairing.flow.collectAsState()
@@ -187,7 +186,7 @@ fun ShareTab(modifier: Modifier, snackbar: SnackbarHostState) {
             }
         } else {
             SharingCard(
-                code = st.code,
+                code = st.code?.takeIf { st.server == ServerState.Connected },
                 server = st.server,
                 onCopy = {
                     st.code?.let { app.clipboard.write(Code.format(it)) }
@@ -209,15 +208,27 @@ fun ShareTab(modifier: Modifier, snackbar: SnackbarHostState) {
                 },
             )
 
+            st.enrollmentId?.let { id ->
+                Text(
+                    stringResource(R.string.managed_enrollment_id, id),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp),
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                TextButton(onClick = {
+                    app.clipboard.write(id)
+                    scope.launch { snackbar.showSnackbar(ctx.getString(R.string.copied)) }
+                }, modifier = Modifier.padding(horizontal = 16.dp)) {
+                    Text(stringResource(R.string.copy))
+                }
+            }
             PairingCard(
-                code = pairing?.code,
-                locked = pairing?.locked == true,
+                code = pairing?.code?.takeIf { st.server == ServerState.Connected && st.code != null },
+                locked = pairing?.locked == true && st.server == ServerState.Connected,
                 paired = pairing?.paired?.size ?: 0,
                 onCopy = {
                     pairing?.code?.let { app.clipboard.write(Code.format(it)) }
                     scope.launch { snackbar.showSnackbar(ctx.getString(R.string.copied)) }
                 },
-                onNewCode = { HostService.newPairingCode() },
                 onForget = { confirmForget = true },
             )
 
@@ -263,11 +274,6 @@ fun ShareTab(modifier: Modifier, snackbar: SnackbarHostState) {
 
             Spacer(Modifier.height(16.dp))
             Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                OutlinedButton(onClick = { confirmNewCode = true }, modifier = Modifier.weight(1f).height(48.dp), enabled = st.server == ServerState.Connected) {
-                    Icon(Icons.Outlined.Refresh, null, Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text(stringResource(R.string.share_new_code_button), maxLines = 1)
-                }
                 Button(
                     onClick = { if (st.viewers.isEmpty()) HostService.stop(ctx) else confirmStop = true },
                     modifier = Modifier.weight(1f).height(48.dp),
@@ -341,18 +347,6 @@ fun ShareTab(modifier: Modifier, snackbar: SnackbarHostState) {
             },
         )
     }
-    if (confirmNewCode) {
-        ConfirmDialog(
-            title = stringResource(R.string.share_new_code_title),
-            text = stringResource(R.string.share_new_code_text),
-            confirm = stringResource(R.string.share_new_code),
-            onDismiss = { confirmNewCode = false },
-            onConfirm = {
-                confirmNewCode = false
-                HostService.newCode()
-            },
-        )
-    }
     if (confirmKick) {
         ConfirmDialog(
             title = stringResource(R.string.share_kick_all),
@@ -394,7 +388,6 @@ private fun PairingCard(
     locked: Boolean,
     paired: Int,
     onCopy: () -> Unit,
-    onNewCode: () -> Unit,
     onForget: () -> Unit,
 ) {
     Card(
@@ -429,9 +422,7 @@ private fun PairingCard(
                 )
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = onNewCode, enabled = code != null) {
-                    Text(stringResource(R.string.share_pairing_new))
-                }
+                Text(stringResource(R.string.managed_codes), style = MaterialTheme.typography.bodySmall)
                 Spacer(Modifier.weight(1f))
                 if (paired > 0) {
                     TextButton(onClick = onForget) {

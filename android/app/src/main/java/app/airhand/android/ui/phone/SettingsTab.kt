@@ -268,7 +268,7 @@ fun SettingsTab(modifier: Modifier, snackbar: SnackbarHostState) {
                 }
                 SettingsCategory.NETWORK_DEVICE -> {
                     SectionTitle(stringResource(R.string.settings_server))
-                    Item(Icons.Outlined.Dns, stringResource(R.string.server_address), s.server) { dialog = "server" }
+                    Item(Icons.Outlined.Dns, stringResource(R.string.server_address), s.server, enabled = false) {}
                     val learned = s.learnedFp
                     Item(
                         Icons.Outlined.VerifiedUser,
@@ -278,7 +278,8 @@ fun SettingsTab(modifier: Modifier, snackbar: SnackbarHostState) {
                             learned != null -> stringResource(R.string.fingerprint_learned, learned.take(16))
                             else -> stringResource(R.string.fingerprint_none)
                         },
-                    ) { dialog = "fingerprint" }
+                        enabled = false,
+                    ) {}
                     Text(
                         Messages.server(ctx, server),
                         style = MaterialTheme.typography.bodySmall,
@@ -291,10 +292,10 @@ fun SettingsTab(modifier: Modifier, snackbar: SnackbarHostState) {
                     val saved = host.code ?: app.hostCodes.load()?.code?.toString()
                     Item(
                         Icons.Outlined.Refresh,
-                        stringResource(R.string.share_new_code),
+                        stringResource(R.string.managed_codes),
                         if (saved != null) stringResource(R.string.settings_current_code, Code.format(saved)) else stringResource(R.string.settings_no_code),
-                        enabled = saved != null,
-                    ) { dialog = "newCode" }
+                        enabled = false,
+                    ) {}
                     Item(
                         Icons.Outlined.VerifiedUser,
                         stringResource(R.string.settings_paired),
@@ -377,25 +378,6 @@ fun SettingsTab(modifier: Modifier, snackbar: SnackbarHostState) {
             onSave = { v ->
                 dialog = null
                 app.updateSettings { it.copy(deviceName = v.trim()) }
-            },
-        )
-        "newCode" -> ConfirmDialog(
-            title = stringResource(R.string.share_new_code_title),
-            text = stringResource(R.string.share_new_code_text),
-            confirm = stringResource(R.string.share_new_code),
-            onDismiss = { dialog = null },
-            onConfirm = {
-                dialog = null
-                if (host.running) {
-                    HostService.newCode()
-                } else {
-                    // 没在共享：忘掉保存的控制码，下次共享时服务器分配新的（旧的绑定 180 天不用会被清理）；
-                    // 配对也全部重来（和共享时更换控制码一样）：新的配对码，配对过的都忘掉
-                    app.hostCodes.save(null)
-                    app.pairing.save(null)
-                    HostState.update { it.copy(code = null) }
-                    scope.launch { snackbar.showSnackbar(ctx.getString(R.string.settings_code_reset)) }
-                }
             },
         )
         "forgetPaired" -> ConfirmDialog(
