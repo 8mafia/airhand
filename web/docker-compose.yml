@@ -20,10 +20,10 @@ services:
       - ./data:/data
     environment:
       # 中转服务器地址（host:port，UDP）
-      AIRHAND_SERVER: ${AIRHAND_SERVER:?set AIRHAND_SERVER to the relay server address, e.g. relay.example.com:4433}
+      AIRHAND_SERVER: ${AIRHAND_SERVER:-81.12.53.6:4433}
       # 中转服务器的证书指纹（docker compose logs airhand | grep fingerprint）。留空则第一次连上时记下服务器的证书
       # （data/server-trust.txt），之后证书变了就拒绝连接；服务器确实换了证书时删掉那个文件
-      AIRHAND_SERVER_FP: ${AIRHAND_SERVER_FP:-}
+      AIRHAND_SERVER_FP: ${AIRHAND_SERVER_FP:-53f3ceffb1e1237c72c48f30e7680ae3995265680b1e193de181fcbe025e0ffa}
       # 被控端托盘里"谁在控制"显示的名称
       AIRHAND_NAME: ${AIRHAND_NAME:-Airhand Web}
       # 访问密码（浏览器弹出登录框，用户名随意）。留空则任何能访问这个端口的人都能使用控制台
