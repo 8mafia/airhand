@@ -50,6 +50,8 @@ def networks_value(value):
             raise ValueError("Scoped IP addresses are not supported.")
         if "-" in entry:
             first, last = map(address, entry.split("-", 1))
+            if first.version != last.version or first > last:
+                raise ValueError("Invalid IP range.")
             nets = ipaddress.summarize_address_range(first, last)
         elif "/" in entry:
             net = ipaddress.ip_network(entry, strict=False)

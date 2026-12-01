@@ -31,6 +31,7 @@ class AccessTest(unittest.TestCase):
         self.path = Path(self.tmp.name) / "devices.db"
         initialize(self.path)
         self.db = db_open(self.path)
+        self.db.execute("INSERT INTO devices(id,reported_name,os,ip,first_seen,last_seen) VALUES(?,?,?,?,?,?)", ("a" * 64, "PC", "Linux", "127.0.0.1", 1, 1))
 
     def tearDown(self):
         self.db.close()
