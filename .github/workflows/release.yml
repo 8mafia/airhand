@@ -43,6 +43,10 @@ on:
         description: 'Candidate version (X.Y.Z or X.Y.Z-rc.N)'
         required: true
         default: '0.4.2-rc.1'
+      publish:
+        description: 'Publish signed release from main after all builds and tests pass'
+        type: boolean
+        default: false
   push:
     tags:
       - "v[0-9]+.[0-9]+.[0-9]+"
@@ -53,7 +57,7 @@ permissions:
 
 concurrency:
   group: release-${{ github.ref_name }}
-  cancel-in-progress: false
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   AIRHAND_SERVER: ${{ vars.AIRHAND_SERVER || '81.12.53.6:4433' }}
@@ -82,6 +86,10 @@ jobs:
       - name: Parse tag, check variables
         id: meta
         run: |
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] && [ "$(jq -r .inputs.publish "$GITHUB_EVENT_PATH")" = true ] && [ "$GITHUB_REF" != refs/heads/main ]; then
+            echo '::error::Manual release publication requires main'
+            exit 1
+          fi
           tag="$GITHUB_REF_NAME"
           if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
             tag="v$(jq -r .inputs.version "$GITHUB_EVENT_PATH")"
@@ -279,11 +287,12 @@ jobs:
       - name: Signing key
         env:
           KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          PUBLISH_REQUESTED: ${{ github.event_name == 'workflow_dispatch' && inputs.publish }}
         run: |
           if [ -n "$KEYSTORE_BASE64" ]; then
             printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
             echo "AIRHAND_KEYSTORE=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
-          elif [ "$GITHUB_REF_TYPE" = tag ]; then
+          elif [ "$GITHUB_REF_TYPE" = tag ] || [ "$PUBLISH_REQUESTED" = true ]; then
             echo "::error::Configure a persistent Android signing keystore before publishing tagged releases"
             exit 1
           else
@@ -298,7 +307,18 @@ jobs:
           AIRHAND_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         # Kotlin 在 Gradle 进程里编译：不另开 Kotlin 守护进程（CI 只构建一次，用不上），也就没有它启动时的误报
         # “e: The daemon has terminated unexpectedly ... Kotlin compile daemon is ready”
-        run: ./gradlew assembleRelease -Pkotlin.compiler.execution.strategy=in-process
+        run: |
+          set -o pipefail
+          for attempt in 1 2 3; do
+            log="$RUNNER_TEMP/gradle-build-$attempt.log"
+            if ./gradlew assembleRelease testReleaseUnitTest -Pkotlin.compiler.execution.strategy=in-process 2>&1 | tee "$log"; then
+              exit 0
+            fi
+            if [ "$attempt" -eq 3 ] || ! grep -Eqi '(429 Too Many Requests|status code 429|Connection timed out|Read timed out|status code 503|status code 502)' "$log"; then
+              exit 1
+            fi
+            sleep $((attempt * 60))
+          done
 
       - name: Collect
         run: |
@@ -393,7 +413,7 @@ jobs:
 
   release:
     name: Publish
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
+    if: (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')) || (github.event_name == 'workflow_dispatch' && inputs.publish && github.ref == 'refs/heads/main')
     needs: [prepare, validate, windows, linux, android, server-linux, server-windows]
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -402,7 +422,7 @@ jobs:
     env:
       VERSION: ${{ needs.prepare.outputs.version }}
       PRERELEASE: ${{ needs.prepare.outputs.prerelease }}
-      TAG: ${{ github.ref_name }}
+      TAG: v${{ needs.prepare.outputs.version }}
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
     steps:
@@ -449,7 +469,7 @@ jobs:
           if ! gh release view "$TAG" > /dev/null 2>&1; then
             pre=()
             [ "$PRERELEASE" = true ] && pre=(--prerelease)
-            gh release create "$TAG" --draft --verify-tag --title "Airhand $TAG" \
+            gh release create "$TAG" --draft --target "$GITHUB_SHA" --title "Airhand $TAG" \
               --notes-file notes.md --generate-notes "${pre[@]}"
           fi
           gh release upload "$TAG" dist/* --clobber

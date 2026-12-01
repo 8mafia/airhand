@@ -15,6 +15,10 @@ The same program is both the **host** (the device being controlled) and the **co
 > [!NOTE]
 > **Work in progress (0.4.1).** Build the relay, clients and web service from the same v10 revision; earlier builds cannot be mixed. Video uses one QUIC stream per frame. [Protocol versions](docs/development.md#protocol-versions)
 
+## Hermes edition
+
+See [Hermes installation, relay upgrade and custom codes](docs/hermes.md) for this fork's deployment and release configuration.
+
 ## Performance
 
 Every stage from capture to display is built for low latency:

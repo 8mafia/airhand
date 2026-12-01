@@ -127,7 +127,8 @@ async fn reserve_code(path: &std::path::Path, code: u32) -> Result<[u8; 16]> {
     anyhow::ensure!(path.is_file(), "start and stop the relay once before reserving codes");
     let mut bindings = codes::Bindings::open(Some(path))?;
     anyhow::ensure!((bindings.assignable())(code), "code is already assigned or retired");
-    let secret = broker::issue_code_secret(&bindings.server_key(), code);
+    // Enrollment tokens are random and valid only while their database binding exists.
+    let secret: [u8; 16] = rand::random();
     anyhow::ensure!(bindings.bind(code, &secret, None), "reservation did not change the binding");
     anyhow::ensure!(bindings.barrier().wait(Duration::from_secs(10)).await, "reservation not confirmed on disk");
     Ok(secret)
@@ -352,5 +353,26 @@ mod size_tests {
         assert!(parse_size("99999999999999999999").is_err());
         assert_eq!(format_size(50 << 20), "50.0 MiB");
         assert_eq!(format_size(12), "12 B");
+    }
+}
+
+#[cfg(test)]
+mod reservation_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn reservation_persists_and_rejects_duplicates() {
+        let dir = std::env::temp_dir().join(format!("airhand-reserve-{:016x}", rand::random::<u64>()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = dir.join("airhand.db");
+        assert!(reserve_code(&db, 123456).await.is_err());
+        drop(codes::Bindings::open(Some(&db)).unwrap());
+        let token = reserve_code(&db, 123456).await.unwrap();
+        assert!(reserve_code(&db, 123456).await.is_err());
+        let bindings = codes::Bindings::open(Some(&db)).unwrap();
+        assert!(matches!(bindings.check(123456, &token), codes::Owner::Current));
+        assert!(matches!(bindings.check(123456, &[0; 16]), codes::Owner::Other));
+        drop(bindings);
+        let _ = std::fs::remove_dir_all(dir);
     }
 }
