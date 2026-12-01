@@ -16,6 +16,7 @@ from contextlib import closing
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs
+import domain_tls
 
 SCHEMA = Path(__file__).with_name("schema.sql")
 if not SCHEMA.exists():
@@ -106,7 +107,7 @@ def esc(value):
     return html.escape(str(value if value is not None else ""), quote=True)
 
 
-def page(db, csrf, notice=""):
+def page(db, csrf, notice="", tls_dir=None):
     now = int(time.time())
     rows = db.execute("SELECT * FROM devices ORDER BY first_seen DESC LIMIT 1000").fetchall()
     history = db.execute("SELECT * FROM audit ORDER BY seq DESC LIMIT 100").fetchall()
@@ -128,6 +129,16 @@ code{font-size:12px}table{width:100%;border-collapse:collapse;text-align:left}td
 Existing sharing permissions and end-to-end authentication still apply.</p>''']
     if notice:
         parts.append(f'<p class="notice">{esc(notice)}</p>')
+    if tls_dir is not None:
+        tls = domain_tls.status(tls_dir)
+        parts.append(f'''<h2>Domain &amp; SSL</h2><section class="card">
+<p class="meta">SSL status: <strong>{esc(tls["state"])}</strong><br>
+Certificate expiration: {esc(tls["expires"] or "—")}</p>
+<form method="post" action="/domain">
+<input type="hidden" name="csrf" value="{esc(csrf)}">
+<label>Management domain<input name="domain" maxlength="253" required placeholder="airhand.example.com" value="{esc(tls["domain"])}"></label>
+<p class="meta">Point the DNS record to this server and open TCP 80/443. A public certificate will be requested and renewed automatically. Keep the local SSH tunnel available while changing domains.</p>
+<button type="submit">Save domain &amp; issue SSL</button></form></section>''')
     parts.append(f"<h2>Devices ({len(rows)})</h2>")
     for r in rows:
         recent = r["last_online"] is not None and r["last_online"] >= now - 12
@@ -200,14 +211,14 @@ class Handler(BaseHTTPRequestHandler):
             return
         try:
             with closing(db_open(self.server.db_path)) as db:
-                self.send_common(200, page(db, self.server.csrf))
+                self.send_common(200, page(db, self.server.csrf, tls_dir=getattr(self.server, "tls_dir", None)))
         except sqlite3.Error:
             self.send_common(503, b"Management database unavailable", "text/plain")
 
     def do_POST(self):
         if not self.authorized():
             return
-        if self.path != "/device":
+        if self.path not in ("/device", "/domain"):
             self.send_common(404, b"Not found", "text/plain")
             return
         if self.headers.get_content_type() != "application/x-www-form-urlencoded":
@@ -224,11 +235,20 @@ class Handler(BaseHTTPRequestHandler):
             if not hmac.compare_digest(fields.pop("csrf", ""), self.server.csrf):
                 self.send_common(403, b"Invalid CSRF token", "text/plain")
                 return
-            with closing(db_open(self.server.db_path)) as db:
-                update_device(db, fields)
+            if self.path == "/domain":
+                if set(fields) != {"domain"}:
+                    raise ValueError("Invalid domain request")
+                domain_tls.save_domain(getattr(self.server, "tls_dir", "/nonexistent"), fields["domain"])
+            else:
+                with closing(db_open(self.server.db_path)) as db:
+                    update_device(db, fields)
             self.send_common(303, extra=(("Location", "/"),))
         except (ValueError, KeyError) as e:
             # Error messages must not echo any submitted field value.
+            if self.path == "/domain":
+                with closing(db_open(self.server.db_path)) as db:
+                    self.send_common(400, page(db, self.server.csrf, "Invalid domain or HTTPS proxy not enabled.", tls_dir=getattr(self.server, "tls_dir", None)))
+                return
             with closing(db_open(self.server.db_path)) as db:
                 self.send_common(400, page(db, self.server.csrf, "Invalid or conflicting assignment. Reload, check the device and choose unused codes." if not isinstance(e, ValueError) else str(e) if str(e).startswith(("Control code", "Pairing code", "A pairing", "Changing", "This control", "Another administrator", "Device no", "Invalid device", "Invalid operation")) else "Invalid request."))
         except sqlite3.Error:
@@ -246,6 +266,7 @@ def main():
     server.db_path = path
     server.auth_hash = hashlib.sha256(("admin:" + password).encode()).digest()
     server.csrf = secrets.token_urlsafe(32)
+    server.tls_dir = os.environ.get("AIRHAND_TLS_DIR", "/tls")
     print("AirHand management panel listening on container port 8081; publish only to loopback", flush=True)
     server.serve_forever()
 

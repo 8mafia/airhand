@@ -1,0 +1,26 @@
+# Optional HTTPS for the management panel; keep the loopback recovery endpoint.
+services:
+  airhand-admin:
+    environment:
+      AIRHAND_TLS_DIR: /tls
+    volumes:
+      - ./data/tls-config:/tls
+  airhand-https:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    entrypoint: ["/bin/sh", "/opt/airhand/https.sh"]
+    ports:
+      - "80:80/tcp"
+      - "443:443/tcp"
+    volumes:
+      - ./management/https.sh:/opt/airhand/https.sh:ro
+      - ./data/tls-config:/tls
+      - airhand-acme:/data
+      - airhand-caddy-config:/config
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      - airhand-admin
+volumes:
+  airhand-acme:
+  airhand-caddy-config:
