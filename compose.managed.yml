@@ -20,9 +20,13 @@ services:
       AIRHAND_MANAGED_DB: /managed/devices.db
     volumes:
       - ./data/managed:/managed
+    networks: [airhand-management]
     read_only: true
     cap_drop: [ALL]
     security_opt:
       - no-new-privileges:true
     tmpfs:
       - /tmp
+
+networks:
+  airhand-management:

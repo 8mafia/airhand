@@ -3,10 +3,13 @@ services:
   airhand-admin:
     environment:
       AIRHAND_TLS_DIR: /tls
+      AIRHAND_PUBLIC_SOCKET: /run/airhand/admin.sock
     volumes:
       - ./data/tls-config:/tls
+      - airhand-admin-socket:/run/airhand
   airhand-https:
     image: caddy:2-alpine
+    networks: [airhand-management]
     restart: unless-stopped
     entrypoint: ["/bin/sh", "/opt/airhand/https.sh"]
     ports:
@@ -15,6 +18,7 @@ services:
     volumes:
       - ./management/https.sh:/opt/airhand/https.sh:ro
       - ./data/tls-config:/tls
+      - airhand-admin-socket:/run/airhand:ro
       - airhand-acme:/data
       - airhand-caddy-config:/config
     security_opt:
@@ -24,3 +28,4 @@ services:
 volumes:
   airhand-acme:
   airhand-caddy-config:
+  airhand-admin-socket:

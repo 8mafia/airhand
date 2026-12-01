@@ -10,6 +10,9 @@ import html
 import os
 import re
 import secrets
+import socketserver
+import stat
+import threading
 import sqlite3
 import time
 from contextlib import closing
@@ -17,6 +20,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs
 import domain_tls
+import access_policy
 
 SCHEMA = Path(__file__).with_name("schema.sql")
 if not SCHEMA.exists():
@@ -42,6 +46,7 @@ def initialize(path):
     path.parent.mkdir(parents=True, mode=0o700, exist_ok=True)
     with closing(db_open(path)) as db:
         db.executescript(SCHEMA.read_text(encoding="utf-8"))
+        db.executescript(access_policy.SCHEMA)
     os.chmod(path, 0o600)
 
 
@@ -107,7 +112,7 @@ def esc(value):
     return html.escape(str(value if value is not None else ""), quote=True)
 
 
-def page(db, csrf, notice="", tls_dir=None):
+def page(db, csrf, notice="", tls_dir=None, base="", source=None):
     now = int(time.time())
     rows = db.execute("SELECT * FROM devices ORDER BY first_seen DESC LIMIT 1000").fetchall()
     history = db.execute("SELECT * FROM audit ORDER BY seq DESC LIMIT 100").fetchall()
@@ -119,7 +124,7 @@ body{font:15px system-ui,sans-serif;max-width:1180px;margin:36px auto;padding:0 
 h1{font-size:26px;margin:0}h2{font-size:18px;margin-top:30px}
 .sub{color:#576579;margin:8px 0 24px}.card{background:white;border:1px solid #dfe5ec;border-radius:10px;padding:18px;margin:12px 0}
 .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px}
-label{display:block;color:#445267;font-size:12px}input{box-sizing:border-box;width:100%;padding:9px;border:1px solid #c5ceda;border-radius:6px;margin-top:4px}
+label{display:block;color:#445267;font-size:12px}textarea,input{box-sizing:border-box;width:100%;padding:9px;border:1px solid #c5ceda;border-radius:6px;margin-top:4px}
 button{border:0;border-radius:6px;background:#075985;color:white;padding:10px 15px;cursor:pointer;margin:8px 6px 0 0}
 button.danger{background:#9f1239}.meta{color:#586477;font-size:13px;overflow-wrap:anywhere}
 code{font-size:12px}table{width:100%;border-collapse:collapse;text-align:left}td,th{padding:9px;border-bottom:1px solid #e1e6ed}
@@ -129,12 +134,23 @@ code{font-size:12px}table{width:100%;border-collapse:collapse;text-align:left}td
 Existing sharing permissions and end-to-end authentication still apply.</p>''']
     if notice:
         parts.append(f'<p class="notice">{esc(notice)}</p>')
+    admin_path, networks, revision = access_policy.load(db)
+    net_text = esc("\n".join(networks))
+    parts.append(f'''<h2>Admin access</h2><section class="card">
+<p class="meta">Public access is denied unless the client IP matches this list. An empty list blocks all public access. Local SSH recovery remains available with the admin password.</p>
+<p class="meta">Current connection: {esc(source or "Local recovery")} · Public path: <code>{esc(admin_path)}</code></p>
+<form method="post" action="{esc(base)}/access">
+<input type="hidden" name="csrf" value="{esc(csrf)}"><input type="hidden" name="revision" value="{revision}">
+<label>Custom admin path<input name="admin_path" required maxlength="160" value="{esc(admin_path)}"></label>
+<label>Allowed IP addresses / CIDR / ranges<textarea name="networks" rows="6" maxlength="16384" placeholder="203.0.113.10&#10;198.51.100.0/24&#10;2001:db8::/48">{net_text}</textarea></label>
+<p class="meta">One entry per line; commas also accepted. Examples: 192.0.2.10-192.0.2.20 or 2001:db8::1. Entries are normalized to CIDR.</p>
+<button type="submit">Save access policy</button></form></section>''')
     if tls_dir is not None:
         tls = domain_tls.status(tls_dir)
         parts.append(f'''<h2>Domain &amp; SSL</h2><section class="card">
 <p class="meta">SSL status: <strong>{esc(tls["state"])}</strong><br>
 Certificate expiration: {esc(tls["expires"] or "—")}</p>
-<form method="post" action="/domain">
+<form method="post" action="{esc(base)}/domain">
 <input type="hidden" name="csrf" value="{esc(csrf)}">
 <label>Management domain<input name="domain" maxlength="253" required placeholder="airhand.example.com" value="{esc(tls["domain"])}"></label>
 <p class="meta">Point the DNS record to this server and open TCP 80/443. A public certificate will be requested and renewed automatically. Keep the local SSH tunnel available while changing domains.</p>
@@ -149,7 +165,7 @@ Certificate expiration: {esc(tls["expires"] or "—")}</p>
 <span class="status"> — {esc(status)}</span>
 <p class="meta">Reported name: {esc(r["reported_name"])} · {esc(r["os"])} · {esc(r["ip"])} · Last seen: {esc(time.strftime("%Y-%m-%d %H:%M:%S UTC", time.gmtime(r["last_seen"])))}
 <br>Enrollment ID: <code>{esc(r["id"])}</code><br>Policy revision: {r["revision"]} · Applied: {r["applied_revision"]}</p>
-<form method="post" action="/device">
+<form method="post" action="{esc(base)}/device">
 <input type="hidden" name="csrf" value="{esc(csrf)}"><input type="hidden" name="device_id" value="{esc(r["id"])}">
 <input type="hidden" name="revision" value="{r["revision"]}">
 <div class="grid"><label>Admin label<input name="label" maxlength="80" value="{esc(r["label"])}"></label>
@@ -203,30 +219,55 @@ class Handler(BaseHTTPRequestHandler):
             self.send_common(401, b"Administrator authentication required", "text/plain", (("WWW-Authenticate", 'Basic realm="AirHand Management", charset="UTF-8"'),))
         return valid
 
-    def do_GET(self):
-        if not self.authorized():
-            return
-        if self.path != "/":
+    def route(self, method):
+        # Only the filesystem-protected Unix listener is public. Headers from
+        # the recovery TCP listener never affect identity or authorization.
+        public = getattr(self.server, "public", False)
+        self.base, self.source = "", None
+        if public:
+            values = self.headers.get_all("X-AirHand-Client-IP") or []
+            if len(values) != 1:
+                self.send_common(403, b"Forbidden", "text/plain")
+                return None
+            self.source = values[0]
+            try:
+                with closing(db_open(self.server.db_path)) as db:
+                    self.base, networks, _ = access_policy.load(db)
+            except (sqlite3.Error, ValueError, TypeError):
+                self.send_common(503, b"Access policy unavailable", "text/plain")
+                return None
+            if not access_policy.allowed(networks, self.source):
+                self.send_common(403, b"Forbidden", "text/plain")
+                return None
+        routes = {self.base or "/": "home"} if method == "GET" else {
+            self.base + "/device": "device", self.base + "/domain": "domain",
+            self.base + "/access": "access",
+        }
+        route = routes.get(self.path)
+        if route is None:
             self.send_common(404, b"Not found", "text/plain")
+            return None
+        return route if self.authorized() else None
+
+    def do_GET(self):
+        if self.route("GET") is None:
             return
         try:
             with closing(db_open(self.server.db_path)) as db:
-                self.send_common(200, page(db, self.server.csrf, tls_dir=getattr(self.server, "tls_dir", None)))
+                self.send_common(200, page(db, self.server.csrf, tls_dir=getattr(self.server, "tls_dir", None), base=self.base, source=self.source))
         except sqlite3.Error:
             self.send_common(503, b"Management database unavailable", "text/plain")
 
     def do_POST(self):
-        if not self.authorized():
-            return
-        if self.path not in ("/device", "/domain"):
-            self.send_common(404, b"Not found", "text/plain")
+        route = self.route("POST")
+        if route is None:
             return
         if self.headers.get_content_type() != "application/x-www-form-urlencoded":
             self.send_common(415, b"Unsupported content type", "text/plain")
             return
         try:
             size = int(self.headers.get("Content-Length", "0"))
-            if not 0 < size <= 4096:
+            if not 0 < size <= 65536:
                 raise ValueError("Invalid request size")
             params = parse_qs(self.rfile.read(size).decode("utf-8"), keep_blank_values=True, max_num_fields=8, strict_parsing=True)
             if any(len(v) != 1 for v in params.values()):
@@ -235,22 +276,27 @@ class Handler(BaseHTTPRequestHandler):
             if not hmac.compare_digest(fields.pop("csrf", ""), self.server.csrf):
                 self.send_common(403, b"Invalid CSRF token", "text/plain")
                 return
-            if self.path == "/domain":
+            if route == "domain":
                 if set(fields) != {"domain"}:
                     raise ValueError("Invalid domain request")
                 domain_tls.save_domain(getattr(self.server, "tls_dir", "/nonexistent"), fields["domain"])
+            elif route == "access":
+                with closing(db_open(self.server.db_path)) as db:
+                    new_path = access_policy.save(db, fields, self.source)
+                if self.source is not None:
+                    self.base = new_path
             else:
                 with closing(db_open(self.server.db_path)) as db:
                     update_device(db, fields)
-            self.send_common(303, extra=(("Location", "/"),))
+            self.send_common(303, extra=(("Location", self.base or "/"),))
         except (ValueError, KeyError) as e:
             # Error messages must not echo any submitted field value.
-            if self.path == "/domain":
+            if route in ("domain", "access"):
                 with closing(db_open(self.server.db_path)) as db:
-                    self.send_common(400, page(db, self.server.csrf, "Invalid domain or HTTPS proxy not enabled.", tls_dir=getattr(self.server, "tls_dir", None)))
+                    self.send_common(400, page(db, self.server.csrf, "Invalid domain or HTTPS proxy not enabled." if route == "domain" else "Invalid access policy, stale revision, or your current IP would be blocked. Check the entries or use SSH recovery.", tls_dir=getattr(self.server, "tls_dir", None), base=self.base, source=self.source))
                 return
             with closing(db_open(self.server.db_path)) as db:
-                self.send_common(400, page(db, self.server.csrf, "Invalid or conflicting assignment. Reload, check the device and choose unused codes." if not isinstance(e, ValueError) else str(e) if str(e).startswith(("Control code", "Pairing code", "A pairing", "Changing", "This control", "Another administrator", "Device no", "Invalid device", "Invalid operation")) else "Invalid request."))
+                self.send_common(400, page(db, self.server.csrf, "Invalid or conflicting assignment. Reload, check the device and choose unused codes." if not isinstance(e, ValueError) else str(e) if str(e).startswith(("Control code", "Pairing code", "A pairing", "Changing", "This control", "Another administrator", "Device no", "Invalid device", "Invalid operation")) else "Invalid request.", tls_dir=getattr(self.server, "tls_dir", None), base=self.base, source=self.source))
         except sqlite3.Error:
             self.send_common(503, b"Management database unavailable", "text/plain")
 
@@ -267,8 +313,32 @@ def main():
     server.auth_hash = hashlib.sha256(("admin:" + password).encode()).digest()
     server.csrf = secrets.token_urlsafe(32)
     server.tls_dir = os.environ.get("AIRHAND_TLS_DIR", "/tls")
-    print("AirHand management panel listening on container port 8081; publish only to loopback", flush=True)
-    server.serve_forever()
+    public_socket = os.environ.get("AIRHAND_PUBLIC_SOCKET", "")
+    public = None
+    if public_socket:
+        sock = Path(public_socket)
+        sock.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        sock.parent.chmod(0o700)
+        if sock.exists():
+            if not stat.S_ISSOCK(sock.lstat().st_mode):
+                raise SystemExit("Public admin socket path is not a socket")
+            sock.unlink()
+        class PublicServer(socketserver.ThreadingUnixStreamServer):
+            daemon_threads = True
+        public = PublicServer(str(sock), Handler)
+        sock.chmod(0o600)
+        public.public = True
+        for attr in ("db_path", "auth_hash", "csrf", "tls_dir"):
+            setattr(public, attr, getattr(server, attr))
+        threading.Thread(target=public.serve_forever, daemon=True).start()
+    print("AirHand recovery panel listening on container port 8081; publish only to loopback", flush=True)
+    try:
+        server.serve_forever()
+    finally:
+        if public is not None:
+            public.shutdown()
+            public.server_close()
+            Path(public_socket).unlink(missing_ok=True)
 
 
 if __name__ == "__main__":

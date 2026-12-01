@@ -30,7 +30,9 @@ while kill -0 "$pid" 2>/dev/null; do
     acme_ca https://acme-v02.api.letsencrypt.org/directory
 }
 $domain {
-    reverse_proxy airhand-admin:8081
+    reverse_proxy unix//run/airhand/admin.sock {
+        header_up X-AirHand-Client-IP {remote_host}
+    }
     header Strict-Transport-Security "max-age=31536000"
 }
 EOF
